@@ -7,6 +7,13 @@ export interface TerminalClaude {
   encerrar(): void
 }
 
+// Limite folgado só para barrar valores absurdos vindos do renderer.
+const DIMENSAO_MAXIMA = 1000
+
+function dimensaoValida(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= DIMENSAO_MAXIMA
+}
+
 /**
  * Terminal interativo do Construtor. Só repassa o que o humano digita;
  * o Cockpit nunca escreve aqui por conta própria (ADR 0002).
@@ -19,12 +26,13 @@ export function prepararTerminalClaude(web: WebContents, pastaProjeto: string): 
   // node-pty lança ao redimensionar um PTY que já saiu.
   let vivo = false
 
-  const redimensionar = (cols: number, rows: number): void => {
-    if (pty && vivo && cols > 0 && rows > 0) pty.resize(cols, rows)
+  const redimensionar = (cols: unknown, rows: unknown): void => {
+    if (pty && vivo && dimensaoValida(cols) && dimensaoValida(rows)) pty.resize(cols, rows)
   }
 
+  // Payloads chegam do renderer como `unknown`: validados antes de tocar no PTY.
   // Cada terminal só atende a própria janela, para não receber teclas de outra.
-  const aoPronto = (e: IpcMainEvent, cols: number, rows: number): void => {
+  const aoPronto = (e: IpcMainEvent, cols: unknown, rows: unknown): void => {
     if (e.sender !== web) return
     // Reload do renderer: o Claude continua rodando, só acerta o tamanho.
     if (pty) return redimensionar(cols, rows)
@@ -32,8 +40,8 @@ export function prepararTerminalClaude(web: WebContents, pastaProjeto: string): 
     const { arquivo, args } = localizarClaude({ env: process.env, existe: existsSync })
     pty = spawn(arquivo, args, {
       name: 'xterm-256color',
-      cols: cols > 0 ? cols : 120,
-      rows: rows > 0 ? rows : 30,
+      cols: dimensaoValida(cols) ? cols : 120,
+      rows: dimensaoValida(rows) ? rows : 30,
       cwd: pastaProjeto,
       env: { ...process.env, COLORTERM: 'truecolor' } as Record<string, string>
     })
@@ -47,10 +55,10 @@ export function prepararTerminalClaude(web: WebContents, pastaProjeto: string): 
       if (!web.isDestroyed()) web.send('terminal:saiu', exitCode)
     })
   }
-  const aoDigitar = (e: IpcMainEvent, dados: string): void => {
-    if (e.sender === web && pty && vivo) pty.write(dados)
+  const aoDigitar = (e: IpcMainEvent, dados: unknown): void => {
+    if (e.sender === web && pty && vivo && typeof dados === 'string') pty.write(dados)
   }
-  const aoRedimensionar = (e: IpcMainEvent, cols: number, rows: number): void => {
+  const aoRedimensionar = (e: IpcMainEvent, cols: unknown, rows: unknown): void => {
     if (e.sender === web) redimensionar(cols, rows)
   }
 
