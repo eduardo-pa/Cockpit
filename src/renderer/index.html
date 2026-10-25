@@ -5,12 +5,12 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
     <title>Cockpit</title>
     <style>
-      body { margin: 0; background: #1e1e1e; color: #ddd; font-family: system-ui, sans-serif; }
-      main { padding: 24px; }
+      html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
+      #terminal { position: absolute; inset: 8px; }
     </style>
   </head>
   <body>
-    <main id="app">Cockpit</main>
+    <div id="terminal"></div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
