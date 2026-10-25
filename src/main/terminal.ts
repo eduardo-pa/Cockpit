@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { spawn, type IPty } from '@lydell/node-pty'
-import { ipcMain, type WebContents } from 'electron'
+import { ipcMain, type IpcMainEvent, type WebContents } from 'electron'
 import { localizarClaude } from './localizar-claude'
 
 export interface TerminalClaude {
@@ -23,7 +23,9 @@ export function prepararTerminalClaude(web: WebContents, pastaProjeto: string): 
     if (pty && vivo && cols > 0 && rows > 0) pty.resize(cols, rows)
   }
 
-  ipcMain.on('terminal:pronto', (_e, cols: number, rows: number) => {
+  // Cada terminal só atende a própria janela, para não receber teclas de outra.
+  const aoPronto = (e: IpcMainEvent, cols: number, rows: number): void => {
+    if (e.sender !== web) return
     // Reload do renderer: o Claude continua rodando, só acerta o tamanho.
     if (pty) return redimensionar(cols, rows)
 
@@ -44,16 +46,26 @@ export function prepararTerminalClaude(web: WebContents, pastaProjeto: string): 
       vivo = false
       if (!web.isDestroyed()) web.send('terminal:saiu', exitCode)
     })
-  })
-
-  ipcMain.on('terminal:digitar', (_e, dados: string) => {
-    if (pty && vivo) pty.write(dados)
-  })
-  ipcMain.on('terminal:redimensionar', (_e, cols: number, rows: number) => redimensionar(cols, rows))
-
-  return {
-    encerrar: () => {
-      if (pty && vivo) pty.kill()
-    }
   }
+  const aoDigitar = (e: IpcMainEvent, dados: string): void => {
+    if (e.sender === web && pty && vivo) pty.write(dados)
+  }
+  const aoRedimensionar = (e: IpcMainEvent, cols: number, rows: number): void => {
+    if (e.sender === web) redimensionar(cols, rows)
+  }
+
+  ipcMain.on('terminal:pronto', aoPronto)
+  ipcMain.on('terminal:digitar', aoDigitar)
+  ipcMain.on('terminal:redimensionar', aoRedimensionar)
+
+  const encerrar = (): void => {
+    ipcMain.off('terminal:pronto', aoPronto)
+    ipcMain.off('terminal:digitar', aoDigitar)
+    ipcMain.off('terminal:redimensionar', aoRedimensionar)
+    if (pty && vivo) pty.kill()
+    vivo = false
+  }
+  web.once('destroyed', encerrar)
+
+  return { encerrar }
 }
