@@ -18,6 +18,37 @@ term.loadAddon(new Unicode11Addon())
 term.unicode.activeVersion = '11'
 term.open(container)
 
+// Atalhos do Windows: Ctrl+C copia se houver seleção (sem seleção, segue
+// como interrupção para o Claude); Ctrl+V e Ctrl+Shift+V colam.
+term.attachCustomKeyEventHandler((e) => {
+  if (e.type !== 'keydown' || !e.ctrlKey || e.altKey) return true
+  const tecla = e.key.toLowerCase()
+  if (tecla === 'c' && (e.shiftKey || term.hasSelection())) {
+    if (term.hasSelection()) {
+      void navigator.clipboard.writeText(term.getSelection())
+      term.clearSelection()
+    }
+    return false
+  }
+  if (tecla === 'v') {
+    e.preventDefault()
+    void navigator.clipboard.readText().then((texto) => texto && term.paste(texto))
+    return false
+  }
+  return true
+})
+
+// Botão direito: copia a seleção, ou cola se não houver.
+container.addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  if (term.hasSelection()) {
+    void navigator.clipboard.writeText(term.getSelection())
+    term.clearSelection()
+  } else {
+    void navigator.clipboard.readText().then((texto) => texto && term.paste(texto))
+  }
+})
+
 term.onData((dados) => window.cockpit.terminal.digitar(dados))
 window.cockpit.terminal.aoReceber((dados) => term.write(dados))
 window.cockpit.terminal.aoSair((codigo) => {
