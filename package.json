@@ -1,0 +1,26 @@
+{
+  "name": "cockpit",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Cockpit: orquestra o Claude Code interativo com Revisores via CLI",
+  "main": "./out/main/index.js",
+  "allowScripts": {
+    "electron": true,
+    "esbuild": true
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "electron": "^45.0.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
+  }
+}
