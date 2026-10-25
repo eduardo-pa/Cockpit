@@ -18,17 +18,19 @@ term.loadAddon(new Unicode11Addon())
 term.unicode.activeVersion = '11'
 term.open(container)
 
-const ajustar = (): void => {
-  fit.fit()
-  window.cockpit.terminal.redimensionar(term.cols, term.rows)
-}
-new ResizeObserver(ajustar).observe(container)
-ajustar()
-
 term.onData((dados) => window.cockpit.terminal.digitar(dados))
 window.cockpit.terminal.aoReceber((dados) => term.write(dados))
 window.cockpit.terminal.aoSair((codigo) => {
   term.write(`\r\n\x1b[90m[Claude Code encerrou com código ${codigo}]\x1b[0m\r\n`)
 })
+
+// O PTY só nasce depois deste aviso, já no tamanho que o xterm ocupa.
+fit.fit()
+window.cockpit.terminal.pronto(term.cols, term.rows)
+
+new ResizeObserver(() => {
+  fit.fit()
+  window.cockpit.terminal.redimensionar(term.cols, term.rows)
+}).observe(container)
 
 term.focus()

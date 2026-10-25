@@ -1,9 +1,8 @@
 import { app, BrowserWindow } from 'electron'
 import { join } from 'node:path'
-import type { IPty } from '@lydell/node-pty'
-import { iniciarTerminalClaude } from './terminal'
+import { prepararTerminalClaude, type TerminalClaude } from './terminal'
 
-let terminal: IPty | undefined
+let terminal: TerminalClaude | undefined
 
 function criarJanela(): void {
   const janela = new BrowserWindow({
@@ -22,9 +21,7 @@ function criarJanela(): void {
   // Até a etapa 5 (abrir pasta pela interface), o projeto vem do ambiente.
   const pastaProjeto = process.env['COCKPIT_PROJETO'] ?? process.cwd()
 
-  janela.webContents.once('did-finish-load', () => {
-    terminal = iniciarTerminalClaude(janela.webContents, pastaProjeto)
-  })
+  terminal = prepararTerminalClaude(janela.webContents, pastaProjeto)
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     janela.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -36,6 +33,6 @@ function criarJanela(): void {
 app.whenReady().then(criarJanela)
 
 app.on('window-all-closed', () => {
-  terminal?.kill()
+  terminal?.encerrar()
   app.quit()
 })
