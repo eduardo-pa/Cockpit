@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type { Comando } from '../../shared/comandos'
+import type { Tarefa } from '../../domain/rodadas'
 export {}
 
 type Cancelar = () => void
@@ -25,6 +26,8 @@ declare global {
       }
       revisao: {
         aoChamar(cb: (evento: { tarefa: string; emAndamento: boolean }) => void): Cancelar
+        aoAtualizar(cb: (tarefa: Tarefa) => void): Cancelar
+        enviarVeredito(tarefaId: string, decisao: string): Promise<{ ok: boolean; motivo?: string }>
       }
     }
   }

@@ -7,13 +7,17 @@ import { construirPromptConstrutor } from '../domain/prompt-construtor'
 import { listarComandos } from './catalogo-comandos'
 import { prepararChat, type ChatSessao } from './chat'
 import { iniciarServidorMcpLocal, type ServidorMcpLocal } from './mcp-servidor'
+import { criarOrquestradorSessao, type OrquestradorSessao } from './orquestrador-sessao'
 import { prepararTerminalClaude, type TerminalClaude } from './terminal'
 
 let terminal: TerminalClaude | undefined
 let chatSessao: ChatSessao | undefined
 let servidorMcp: ServidorMcpLocal | undefined
+let orquestradorSessao: OrquestradorSessao | undefined
 
 function encerrarSessao(): void {
+  orquestradorSessao?.encerrar()
+  orquestradorSessao = undefined
   terminal?.encerrar()
   terminal = undefined
   chatSessao?.encerrar()
@@ -75,25 +79,36 @@ async function criarJanela(): Promise<void> {
   })
 
   const web = janela.webContents
+  orquestradorSessao = criarOrquestradorSessao({
+    pastaProjeto,
+    aoAtualizar: (tarefa) => {
+      if (!web.isDestroyed()) {
+        web.send('revisao:atualizada', tarefa)
+      }
+    }
+  })
+  const sessaoOrquestrador = orquestradorSessao
+
   servidorMcp = await iniciarServidorMcpLocal({
     descricaoPedirRevisao:
-      'Prova da ponte MCP do Cockpit (Etapa 3): apenas registra a chamada e devolve confirmação fixa. Ainda não calcula git diff nem executa Revisores.',
+      'Submete a mudança atual do repositório (diff calculado pelo Cockpit) para uma Rodada de revisão independente. Em Impasse, aguarda o Veredito do humano.',
     aoPedirRevisao: async (entrada) => {
-      // Etapa 3: resposta fixa para provar a ponte MCP ↔ Claude Code.
-      // Na Etapa 5 será conectada ao OrquestradorRodadas real.
       if (!web.isDestroyed()) {
-        web.send('revisao:chamada', { tarefa: entrada.tarefa, emAndamento: false })
+        web.send('revisao:chamada', { tarefa: entrada.tarefa, emAndamento: true })
       }
-      return [
-        `Ponte MCP do Cockpit operacional: chamada \`pedir_revisao\` recebida para a tarefa "${entrada.tarefa}".`,
-        'Nenhuma revisão automática foi realizada ainda (Revisores serão ligados na Etapa 5). Confirme com o humano como deseja prosseguir.'
-      ].join('\n')
+      try {
+        return await sessaoOrquestrador.pedirRevisao(entrada)
+      } finally {
+        if (!web.isDestroyed()) {
+          web.send('revisao:chamada', { tarefa: entrada.tarefa, emAndamento: false })
+        }
+      }
     }
   })
 
   // Id próprio da sessão, para o chat saber qual registro acompanhar (ADR 0004).
   const sessionId = randomUUID()
-  const promptConstrutor = construirPromptConstrutor({ pastaProjeto, modoProvaPonte: true })
+  const promptConstrutor = construirPromptConstrutor({ pastaProjeto, modoProvaPonte: false })
   chatSessao = prepararChat(web, pastaProjeto, sessionId)
   terminal = prepararTerminalClaude(
     web,
@@ -114,6 +129,15 @@ async function criarJanela(): Promise<void> {
   // Relido a cada pedido: skills instaladas durante a sessão já aparecem.
   ipcMain.removeHandler('comandos:listar')
   ipcMain.handle('comandos:listar', () => listarComandos(homedir(), pastaProjeto))
+
+  ipcMain.removeHandler('revisao:veredito')
+  ipcMain.handle('revisao:veredito', (e, tarefaId: unknown, decisao: unknown) => {
+    if (e.sender !== web) return { ok: false, motivo: 'Janela não autorizada.' }
+    if (typeof tarefaId !== 'string' || typeof decisao !== 'string') {
+      return { ok: false, motivo: 'Parâmetros de Veredito inválidos.' }
+    }
+    return sessaoOrquestrador.responderVeredito(tarefaId, decisao)
+  })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     await janela.loadURL(process.env['ELECTRON_RENDERER_URL'])

@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('cockpit', {
     aoReceberLinhas: (cb: (linhas: string[]) => void) => ouvir('chat:linhas', cb)
   },
   revisao: {
-    aoChamar: (cb: (evento: { tarefa: string; emAndamento: boolean }) => void) => ouvir('revisao:chamada', cb)
+    aoChamar: (cb: (evento: { tarefa: string; emAndamento: boolean }) => void) => ouvir('revisao:chamada', cb),
+    aoAtualizar: (cb: (tarefa: unknown) => void) => ouvir('revisao:atualizada', cb),
+    enviarVeredito: (tarefaId: string, decisao: string) => ipcRenderer.invoke('revisao:veredito', tarefaId, decisao)
   }
 })
