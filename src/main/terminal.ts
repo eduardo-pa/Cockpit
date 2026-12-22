@@ -1,20 +1,43 @@
-import { existsSync } from 'node:fs'
 import { spawn, type IPty } from '@lydell/node-pty'
+import { sanitizarTexto } from '../domain/protecao-credenciais'
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { localizarClaude } from './localizar-claude'
+import { criarFilaEnvioChat, type ResultadoEnvioChat } from './envio-chat'
+import { protegerPty, type PtyProtegido } from './pty-protegido'
+import type { TokenTrocaSessao } from './registro-sessao'
 
-export interface ResultadoEnvioChat {
-  ok: boolean
-  motivo?: string
-}
+export type { ResultadoEnvioChat } from './envio-chat'
 
 export interface TerminalClaude {
   encerrar(): void
 }
 
-interface OpcoesTerminal {
-  /** Chamado quando o humano envia `/clear` pela caixa do chat. */
-  aoLimparSessao?: () => void
+export interface OpcoesTerminal {
+  /** Valida remetente IPC (B10). Padrão: `e.sender === web`. */
+  validar?: (e: IpcMainEvent | IpcMainInvokeEvent) => boolean
+  /** Argumentos usados ao reiniciar após saída (S05). */
+  argsReinicio?: () => string[]
+  /** Preparação/confirmação/cancelamento de `/clear` (B07). */
+  prepararTrocaSessao?: () => TokenTrocaSessao
+  confirmarTrocaSessao?: (token: TokenTrocaSessao) => void
+  cancelarTrocaSessao?: (token: TokenTrocaSessao) => void
+  aoTextoEnviado?: (texto: string) => void
+  atrasoEnterMs?: number
+  /**
+   * Chamado a cada início e reinício (login de assinatura e ambiente limpo, ADR 0005).
+   * A falha vira mensagem no terminal e permite tentar de novo pelo botão de reinício.
+   */
+  prepararLancamento: () => Promise<Lancamento>
+  /** Nome mostrado nas mensagens do terminal. */
+  rotulo?: string
+  /** `false` não registra `chat:enviar`: sem chat, o Cockpit nunca digita no terminal (ADR 0002). */
+  habilitarChat?: boolean
+}
+
+export interface Lancamento {
+  arquivo: string
+  args: string[]
+  /** Ambiente completo do processo: nunca é mesclado com `process.env`. */
+  env: NodeJS.ProcessEnv
 }
 
 // Limite folgado só para barrar valores absurdos vindos do renderer.
@@ -25,108 +48,181 @@ function dimensaoValida(n: unknown): n is number {
 }
 
 /**
- * Terminal interativo do Construtor. Só repassa o que o humano digita;
- * o Cockpit nunca escreve aqui por conta própria (ADR 0002).
- *
- * Os handlers são registrados antes da página carregar, e o PTY só nasce
- * quando o renderer avisa que está pronto, já com o tamanho real do xterm.
+ * Terminal interativo do Construtor. Usa `protegerPty` contra corridas do ConPTY
+ * (B11) e `criarFilaEnvioChat` para serializar envios da caixa do chat (B08).
+ * Suporta reinicialização explícita após saída (S05) sem duplicar handlers.
  */
 export function prepararTerminalClaude(
   web: WebContents,
   pastaProjeto: string,
-  argsExtras: string[] = [],
-  opcoes: OpcoesTerminal = {}
+  argsExtras: string[],
+  opcoes: OpcoesTerminal
 ): TerminalClaude {
-  let pty: IPty | undefined
-  // node-pty lança ao redimensionar um PTY que já saiu.
-  let vivo = false
-  const timersPendentes = new Set<ReturnType<typeof setTimeout>>()
+  const validar = opcoes.validar ?? ((e: IpcMainEvent | IpcMainInvokeEvent) => e.sender === web)
+  let ptyAtual: PtyProtegido<IPty> | undefined
+  let ultimoCodigoSaida: number | undefined
+  let encerrado = false
+  let ultimaCols = 120
+  let ultimaRows = 30
+  let preparando: Promise<void> | undefined
+  const rotulo = opcoes.rotulo ?? 'Claude Code'
 
-  const cancelarTimersEnter = (): void => {
-    for (const timer of timersPendentes) clearTimeout(timer)
-    timersPendentes.clear()
+  const fila = criarFilaEnvioChat({
+    obterDestino: () => ptyAtual,
+    ...(opcoes.atrasoEnterMs !== undefined ? { atrasoEnterMs: opcoes.atrasoEnterMs } : {})
+  })
+
+  const falhar = (texto: string): void => {
+    if (web.isDestroyed()) return
+    web.send('terminal:dados', `\x1b[31m${texto}\x1b[0m\r\n`)
+    web.send('terminal:saiu', -1)
+  }
+
+  const lancar = (lanc: Lancamento, extras: string[], c: number, r: number): void => {
+    const { arquivo } = lanc
+    let bruto: IPty
+    try {
+      bruto = spawn(arquivo, [...lanc.args, ...extras], {
+        name: 'xterm-256color',
+        cols: c,
+        rows: r,
+        cwd: pastaProjeto,
+        env: {
+          // No Windows o `name` não vira TERM; um `dumb` herdado (em qualquer caixa) trava a TUI do Codex.
+          ...Object.fromEntries(Object.entries(lanc.env).filter(([chave]) => chave.toUpperCase() !== 'TERM')),
+          TERM: 'xterm-256color',
+          COLORTERM: 'truecolor',
+          NoDefaultCurrentDirectoryInExePath: '1'
+        } as Record<string, string>
+      })
+    } catch (erro) {
+      falhar(`Não foi possível iniciar o ${rotulo} (${arquivo}):\r\n${String(erro)}`)
+      return
+    }
+
+    ultimoCodigoSaida = undefined
+    const protegido = protegerPty(bruto, {
+      aoSair: (exitCode) => {
+        if (encerrado || ptyAtual?.pty !== bruto) return
+        fila.interacaoHumana()
+        ultimoCodigoSaida = exitCode
+        if (!web.isDestroyed()) web.send('terminal:saiu', exitCode)
+      }
+    })
+    ptyAtual = protegido
+
+    bruto.onData((dados) => {
+      if (!encerrado && ptyAtual?.pty === bruto && protegido.vivo() && !web.isDestroyed()) {
+        web.send('terminal:dados', dados)
+      }
+    })
+  }
+
+  /** Um início por vez: chamadas durante a preparação reaproveitam a mesma promessa. */
+  const iniciarPty = (cols: unknown, rows: unknown, extras: string[]): Promise<void> => {
+    ultimaCols = dimensaoValida(cols) ? cols : ultimaCols
+    ultimaRows = dimensaoValida(rows) ? rows : ultimaRows
+
+    preparando ??= opcoes
+      .prepararLancamento()
+      .then(
+        (lanc) => {
+          if (!encerrado) lancar(lanc, extras, ultimaCols, ultimaRows)
+        },
+        (erro: unknown) => {
+          if (encerrado) return
+          const msg = sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto
+          falhar(`Não foi possível preparar o ${rotulo}:\r\n${msg}\r\nVerifique o login e use Reiniciar, ou configure os papéis.`)
+        }
+      )
+      .finally(() => {
+        preparando = undefined
+      })
+    return preparando
   }
 
   const redimensionar = (cols: unknown, rows: unknown): void => {
-    if (pty && vivo && dimensaoValida(cols) && dimensaoValida(rows)) pty.resize(cols, rows)
+    if (!dimensaoValida(cols) || !dimensaoValida(rows)) return
+    ultimaCols = cols
+    ultimaRows = rows
+    ptyAtual?.redimensionar(cols, rows)
   }
 
-  // Payloads chegam do renderer como `unknown`: validados antes de tocar no PTY.
-  // Cada terminal só atende a própria janela, para não receber teclas de outra.
   const aoPronto = (e: IpcMainEvent, cols: unknown, rows: unknown): void => {
-    if (e.sender !== web) return
-    // Reload do renderer: o Claude continua rodando, só acerta o tamanho.
-    if (pty) return redimensionar(cols, rows)
-
-    const { arquivo, args } = localizarClaude({ env: process.env, existe: existsSync })
-    try {
-      pty = spawn(arquivo, [...args, ...argsExtras], {
-        name: 'xterm-256color',
-        cols: dimensaoValida(cols) ? cols : 120,
-        rows: dimensaoValida(rows) ? rows : 30,
-        cwd: pastaProjeto,
-        env: { ...process.env, COLORTERM: 'truecolor' } as Record<string, string>
-      })
-    } catch (erro) {
-      web.send('terminal:dados', `\x1b[31mNão foi possível iniciar o Claude Code (${arquivo}):\r\n${String(erro)}\x1b[0m\r\n`)
+    if (!validar(e)) return
+    if (ptyAtual) {
+      if (ptyAtual.vivo()) {
+        redimensionar(cols, rows)
+      } else if (!web.isDestroyed()) {
+        // Reload após saída: informa que o PTY anterior encerrou (S05).
+        web.send('terminal:saiu', ultimoCodigoSaida ?? 0)
+      }
       return
     }
-    vivo = true
+    void iniciarPty(cols, rows, argsExtras)
+  }
 
-    pty.onData((dados) => {
-      if (!web.isDestroyed()) web.send('terminal:dados', dados)
-    })
-    pty.onExit(({ exitCode }) => {
-      cancelarTimersEnter()
-      vivo = false
-      if (!web.isDestroyed()) web.send('terminal:saiu', exitCode)
-    })
-  }
-  const aoDigitar = (e: IpcMainEvent, dados: unknown): void => {
-    if (e.sender !== web || !pty || !vivo || typeof dados !== 'string') return
-    // Se o humano começou a digitar no terminal, não dispara Enter pendente do chat.
-    cancelarTimersEnter()
-    pty.write(dados)
-  }
-  const aoRedimensionar = (e: IpcMainEvent, cols: unknown, rows: unknown): void => {
-    if (e.sender === web) redimensionar(cols, rows)
-  }
-  // Texto que o humano escreveu na caixa do chat. Vai como colagem (bracketed
-  // paste) para quebras de linha não enviarem antes da hora; o Enter vem logo
-  // depois, separado, para o Claude não tratá-lo como parte da colagem (ADR 0004).
-  const aoEnviarDoChat = (e: IpcMainInvokeEvent, texto: unknown): ResultadoEnvioChat => {
-    if (e.sender !== web) return { ok: false, motivo: 'Janela não autorizada.' }
-    if (typeof texto !== 'string' || !texto.trim()) return { ok: false, motivo: 'Mensagem vazia.' }
-    if (!pty || !vivo) {
-      return { ok: false, motivo: 'O Claude Code ainda está iniciando ou foi encerrado.' }
+  type ResultadoReinicio = { ok: boolean; motivo?: string }
+  const aoReiniciar = async (e: IpcMainInvokeEvent, cols: unknown, rows: unknown): Promise<ResultadoReinicio> => {
+    if (!validar(e)) return { ok: false, motivo: 'Remetente não autorizado.' }
+    if (ptyAtual?.vivo()) {
+      return { ok: false, motivo: 'O terminal já está em execução.' }
     }
-    const alvo = pty
-    if (/^\/clear(?:\s|$)/.test(texto.trim())) opcoes.aoLimparSessao?.()
-    // Impede que texto colado feche ou reabra sequências de bracketed paste.
-    const seguro = texto.replaceAll('\x1b[200~', '').replaceAll('\x1b[201~', '')
-    alvo.write(`\x1b[200~${seguro}\x1b[201~`)
-    const timer = setTimeout(() => {
-      timersPendentes.delete(timer)
-      if (vivo && pty === alvo) alvo.write('\r')
-    }, 80)
-    timersPendentes.add(timer)
-    return { ok: true }
+    const extras = ptyAtual && opcoes.argsReinicio ? opcoes.argsReinicio() : argsExtras
+    await iniciarPty(cols, rows, extras)
+    return ptyAtual?.vivo() ? { ok: true } : { ok: false, motivo: `Não foi possível reiniciar o ${rotulo}.` }
+  }
+
+  const aoDigitar = (e: IpcMainEvent, dados: unknown): void => {
+    if (!validar(e) || typeof dados !== 'string') return
+    // Interação humana cancela qualquer Enter pendente do chat (B08).
+    fila.interacaoHumana()
+    ptyAtual?.escrever(dados)
+  }
+
+  const aoRedimensionar = (e: IpcMainEvent, cols: unknown, rows: unknown): void => {
+    if (validar(e)) redimensionar(cols, rows)
+  }
+
+  const aoEnviarDoChat = async (e: IpcMainInvokeEvent, texto: unknown): Promise<ResultadoEnvioChat> => {
+    if (!validar(e)) return { ok: false, motivo: 'Janela não autorizada.' }
+    if (typeof texto !== 'string' || !texto.trim()) return { ok: false, motivo: 'Mensagem vazia.' }
+
+    const ehClear = /^\/clear(?:\s|$)/.test(texto.trim())
+    const token = ehClear ? opcoes.prepararTrocaSessao?.() : undefined
+    const resultado = await fila.enviar(texto)
+
+    if (token) {
+      if (resultado.ok) opcoes.confirmarTrocaSessao?.(token)
+      else opcoes.cancelarTrocaSessao?.(token)
+    }
+    if (resultado.ok) {
+      opcoes.aoTextoEnviado?.(texto)
+    }
+    return resultado
   }
 
   ipcMain.on('terminal:pronto', aoPronto)
   ipcMain.on('terminal:digitar', aoDigitar)
   ipcMain.on('terminal:redimensionar', aoRedimensionar)
+  ipcMain.removeHandler('terminal:reiniciar')
+  ipcMain.handle('terminal:reiniciar', aoReiniciar)
   ipcMain.removeHandler('chat:enviar')
-  ipcMain.handle('chat:enviar', aoEnviarDoChat)
+  if (opcoes.habilitarChat !== false) ipcMain.handle('chat:enviar', aoEnviarDoChat)
 
   const encerrar = (): void => {
-    cancelarTimersEnter()
+    if (encerrado) return
+    encerrado = true
+    web.off?.('destroyed', encerrar)
+    fila.cancelarTudo()
     ipcMain.off('terminal:pronto', aoPronto)
     ipcMain.off('terminal:digitar', aoDigitar)
     ipcMain.off('terminal:redimensionar', aoRedimensionar)
+    ipcMain.removeHandler('terminal:reiniciar')
     ipcMain.removeHandler('chat:enviar')
-    if (pty && vivo) pty.kill()
-    vivo = false
+    const anterior = ptyAtual
+    ptyAtual = undefined
+    anterior?.encerrar()
   }
   web.once('destroyed', encerrar)
 

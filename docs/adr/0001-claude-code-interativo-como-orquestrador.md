@@ -9,5 +9,5 @@ O orquestrador não é um programa próprio (o handoff v1 previa AutoGen + LiteL
 
 ## Consequências
 
-- O Claude fica fixo no papel de Construtor (é quem conduz a sessão); os outros Agentes só podem ser Revisores.
+- O Claude fica fixo no papel de Construtor (é quem conduz a sessão); os outros Agentes só podem ser Revisores. _(Restrição substituída pelo ADR 0005.)_
 - Rodar sem supervisão (ex: tarefas agendadas) voltaria a consumir o crédito do Agent SDK.

@@ -1,12 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ResultadoEnvioChat } from '../../main/envio-chat'
 import { filtrarComandos, type Comando } from '../../shared/comandos'
+import { Icone, SimboloAgente } from './Identidade'
 
 const MAX_SUGESTOES = 8
 
 interface Props {
-  aoEnviar: (texto: string) => Promise<{ ok: boolean; motivo?: string }>
+  aoEnviar: (texto: string) => Promise<ResultadoEnvioChat>
   /** Chamado ao enviar um comando que abre menu no terminal. */
   aoAbrirTerminal: () => void
+  /** Rascunho sugerido: cada objeto novo é acrescentado, sem apagar nem enviar. */
+  pedido?: { texto: string }
+  /** Ações extras no rodapé da caixa. */
+  acoes?: React.ReactNode
 }
 
 /**
@@ -15,7 +21,7 @@ interface Props {
  * envia a selecionada), Tab completa para acrescentar argumentos, Esc fecha.
  * Só envia o que o humano escreveu (ADR 0004).
  */
-export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.Element {
+export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal, pedido, acoes }: Props): React.JSX.Element {
   const [texto, setTexto] = useState('')
   const [comandos, setComandos] = useState<Comando[]>([])
   const [selecionado, setSelecionado] = useState(0)
@@ -23,6 +29,7 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
   const [menuFechado, setMenuFechado] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [avisoEnvio, setAvisoEnvio] = useState<string | undefined>()
+  const campo = useRef<HTMLTextAreaElement>(null)
 
   const termo = texto.match(/^\/(\S*)$/)?.[1]
   const sugestoes = termo === undefined || menuFechado ? [] : filtrarComandos(comandos, termo).slice(0, MAX_SUGESTOES)
@@ -50,6 +57,12 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
     setNavegouMenu(false)
   }, [termo])
 
+  useEffect(() => {
+    if (!pedido) return
+    setTexto((atual) => (atual.trim() ? `${atual.trimEnd()}\n${pedido.texto}` : pedido.texto))
+    campo.current?.focus()
+  }, [pedido])
+
   const enviar = async (conteudo: string): Promise<void> => {
     if (!conteudo.trim() || enviando) return
     setEnviando(true)
@@ -62,7 +75,8 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
       }
       const nome = conteudo.match(/^\/(\S+)/)?.[1]
       if (nome && comandos.find((c) => c.nome === nome)?.interativo) aoAbrirTerminal()
-      setTexto('')
+      // O usuário pode já estar escrevendo enquanto o PTY confirma o Enter.
+      setTexto((atual) => atual === texto ? '' : atual)
       setMenuFechado(false)
       setNavegouMenu(false)
     } catch {
@@ -95,6 +109,7 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
         return
       }
       if (e.key === 'Escape') {
+        e.preventDefault() // o Esc é do menu, não fecha painéis
         setMenuFechado(true)
         setNavegouMenu(false)
         return
@@ -122,6 +137,7 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
                 setNavegouMenu(true)
               }}
               onMouseDown={(e) => {
+                if (e.button !== 0) return
                 e.preventDefault()
                 void enviar(`/${c.nome}`)
               }}
@@ -135,9 +151,11 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
       )}
       <div className="caixa">
         <textarea
+          ref={campo}
           value={texto}
-          placeholder="Escreva para o Claude…  (/ para comandos, Shift+Enter quebra linha)"
-          rows={Math.min(8, texto.split('\n').length)}
+          aria-label="Mensagem para o Claude"
+          placeholder="Descreva uma tarefa ou use / para comandos…"
+          rows={Math.max(2, Math.min(8, texto.split('\n').length))}
           onChange={(e) => {
             setTexto(e.target.value)
             setAvisoEnvio(undefined)
@@ -149,9 +167,35 @@ export function CaixaDeTexto({ aoEnviar, aoAbrirTerminal }: Props): React.JSX.El
           onKeyDown={aoTeclar}
           autoFocus
         />
-        <button onClick={() => void enviar(texto)} disabled={!texto.trim() || enviando}>
-          Enviar
-        </button>
+        <div className="caixa-rodape">
+          <span className="caixa-agente">
+            <SimboloAgente agente="claude" tamanho={13} />
+            Claude Code
+          </span>
+          <button
+            className="acao-caixa"
+            disabled={texto !== ''}
+            title="Comandos com /"
+            onClick={() => {
+              setTexto('/')
+              setMenuFechado(false)
+              campo.current?.focus()
+            }}
+          >
+            <span className="mono">/</span> Comandos
+          </button>
+          {acoes}
+          <span className="espaco" />
+          <button
+            className="enviar"
+            aria-label="Enviar"
+            title="Enviar (Enter)"
+            onClick={() => void enviar(texto)}
+            disabled={!texto.trim() || enviando}
+          >
+            <Icone nome="enviar" tamanho={15} />
+          </button>
+        </div>
       </div>
     </div>
   )

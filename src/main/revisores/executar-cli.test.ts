@@ -61,21 +61,13 @@ describe('executarCli', () => {
     expect(r.codigo).toBe(0)
   })
 
-  it('rejeita metacaracteres perigosos ao invocar fallback cmd.exe no Windows', async () => {
-    if (process.platform !== 'win32') return
+  it('rejeita comando relativo (não usa cmd.exe nem busca no cwd) (B09)', async () => {
     await expect(
       executarCli({
-        comando: 'echo',
-        args: ['%PATH%'],
+        comando: 'codex',
+        args: ['--version'],
         cwd: process.cwd()
       })
-    ).rejects.toThrow(/caractere não permitido/)
-    await expect(
-      executarCli({
-        comando: 'echo',
-        args: ['a&whoami'],
-        cwd: process.cwd()
-      })
-    ).rejects.toThrow(/caractere não permitido/)
+    ).rejects.toThrow(/caminho absoluto/)
   })
 })

@@ -101,4 +101,15 @@ describe('aplicarLinhas', () => {
     const emPartes = aplicarLinhas(aplicarLinhas(chatVazio(), linhas.slice(0, 2)), linhas.slice(2))
     expect(emPartes).toEqual(deUmaVez)
   })
+
+  it('preserva identidade dos itens não alterados (compartilhamento estrutural, S03)', () => {
+    const inicial = aplicarLinhas(chatVazio(), [
+      humano('olá'),
+      assistente('m1', { type: 'tool_use', id: 't1', name: 'Bash', input: {} })
+    ])
+    const atualizado = aplicarLinhas(inicial, [resultado('t1', 'ok')])
+    expect(atualizado.itens[0]).toBe(inicial.itens[0])
+    expect(atualizado.itens[1]).not.toBe(inicial.itens[1])
+    expect(inicial.itens[1]?.tipo === 'ferramenta' ? inicial.itens[1].resultado : undefined).toBeUndefined()
+  })
 })

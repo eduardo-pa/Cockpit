@@ -6,6 +6,7 @@ describe('construirPromptConstrutor', () => {
     const texto = construirPromptConstrutor({ pastaProjeto: 'E:\\GQD' })
     expect(texto).toContain('E:\\GQD')
     expect(texto).toContain('mcp__cockpit__pedir_revisao')
+    expect(texto).toContain('mcp__cockpit__verificar_commit')
     expect(texto).toContain('Construtor')
     expect(texto).toContain('Rodada')
     expect(texto).toContain('Bloqueantes')

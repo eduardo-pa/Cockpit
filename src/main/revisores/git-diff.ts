@@ -1,153 +1,465 @@
-import { execFile } from 'node:child_process'
-import { readFileSync, statSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { closeSync, openSync, readSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
+import { ehCaminhoSensivel, sanitizarDiff } from '../../domain/protecao-credenciais'
+import { cortarUtf8 } from '../../shared/texto'
+import { depsReaisResolucao, ErroCliNaoEncontrado, resolverNoPath } from '../resolver-executavel'
 
 const LIMITE_UNTRACKED_BYTES = 64 * 1024
 const LIMITE_DIFF_TOTAL_BYTES = 256 * 1024
+const LIMITE_SECAO_BYTES = 512 * 1024
+
+const FLAGS_GIT_BASE = [
+  '-c',
+  'core.quotepath=false',
+  '-c',
+  'diff.noprefix=false',
+  '-c',
+  'diff.mnemonicPrefix=false'
+]
+const FLAGS_DIFF = ['--ignore-submodules=none', '--full-index', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames']
+
+export interface ArquivosPorSecao {
+  indice: string[]
+  local: string[]
+  novos: string[]
+}
 
 export interface DiffProjeto {
   texto: string
   vazio: boolean
+  incompleto: boolean
+  motivosIncompleto: string[]
   truncado: boolean
   arquivos: string[]
   arquivosOmitidos: string[]
+  arquivosPorSecao: ArquivosPorSecao
+  identificacao: string
+  identificacaoCodigo: string
+  impedimentoCommit?: string
+  topo: string
+  prefixo: string
 }
 
-async function rodarGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+function resolverGit(pastaProjeto: string): string {
+  const git = resolverNoPath('git', depsReaisResolucao([pastaProjeto]))
+  if (!git) {
+    throw new ErroCliNaoEncontrado('git não encontrado no PATH; instale o Git para usar o Cockpit.')
+  }
+  return git
+}
+
+function envSeguro(): NodeJS.ProcessEnv {
+  return { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' }
+}
+
+interface ResultadoGitLimitado {
+  codigo: number
+  stdout: string
+  stderr: string
+  excedeu: boolean
+}
+
+function rodarGitLimitado(
+  gitExe: string,
+  cwd: string,
+  args: string[],
+  limiteBytes: number,
+  sinal?: AbortSignal
+): Promise<ResultadoGitLimitado> {
+  return new Promise((resolve, reject) => {
+    if (sinal?.aborted) {
+      reject(new Error('Execução do Git cancelada.'))
+      return
+    }
+    const filho = spawn(gitExe, [...FLAGS_GIT_BASE, ...args], {
       cwd,
-      encoding: 'utf8',
-      maxBuffer: 10 * 1024 * 1024,
+      env: envSeguro(),
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     })
-    return { ok: true, stdout, stderr }
-  } catch (erro) {
-    const e = erro as { stdout?: string; stderr?: string; message?: string }
-    return { ok: false, stdout: e.stdout ?? '', stderr: e.stderr ?? e.message ?? '' }
+
+    const outChunks: Buffer[] = []
+    const errChunks: Buffer[] = []
+    let outBytes = 0
+    let errBytes = 0
+    let excedeu = false
+    let finalizado = false
+
+    const aoAbortar = (): void => {
+      if (finalizado) return
+      finalizado = true
+      try {
+        filho.kill()
+      } catch {
+        // Processo pode já ter saído.
+      }
+      clearTimeout(tempo)
+      sinal?.removeEventListener('abort', aoAbortar)
+      reject(new Error('Execução do Git cancelada ou prazo excedido.'))
+    }
+    const tempo = setTimeout(aoAbortar, 30_000)
+    sinal?.addEventListener('abort', aoAbortar, { once: true })
+
+    filho.stdout.on('data', (chunk: Buffer) => {
+      if (excedeu) return
+      if (outBytes + chunk.length > limiteBytes) {
+        const restante = Math.max(0, limiteBytes - outBytes)
+        if (restante > 0) outChunks.push(chunk.subarray(0, restante))
+        outBytes = limiteBytes
+        excedeu = true
+        try {
+          filho.kill()
+        } catch {
+          // Processo pode já ter saído.
+        }
+        return
+      }
+      outChunks.push(chunk)
+      outBytes += chunk.length
+    })
+
+    filho.stderr.on('data', (chunk: Buffer) => {
+      if (errBytes >= 64 * 1024) return
+      const restante = 64 * 1024 - errBytes
+      errChunks.push(chunk.subarray(0, restante))
+      errBytes += Math.min(chunk.length, restante)
+    })
+
+    filho.on('error', (erro) => {
+      if (finalizado) return
+      finalizado = true
+      clearTimeout(tempo)
+      sinal?.removeEventListener('abort', aoAbortar)
+      reject(erro)
+    })
+
+    filho.on('close', (code) => {
+      if (finalizado) return
+      finalizado = true
+      clearTimeout(tempo)
+      sinal?.removeEventListener('abort', aoAbortar)
+      resolve({
+        codigo: excedeu ? 0 : (code ?? 1),
+        stdout: Buffer.concat(outChunks).toString('utf8'),
+        stderr: Buffer.concat(errChunks).toString('utf8'),
+        excedeu
+      })
+    })
+  })
+}
+
+async function obterEscopoGit(
+  gitExe: string,
+  pastaProjeto: string,
+  sinal?: AbortSignal
+): Promise<{ topo: string; prefixo: string; escopo: string }> {
+  const rTopo = await rodarGitLimitado(gitExe, pastaProjeto, ['rev-parse', '--show-toplevel'], 64 * 1024, sinal)
+  if (rTopo.codigo !== 0 || !rTopo.stdout.trim()) {
+    throw new Error('A pasta do projeto não é um repositório Git.')
   }
+  const rPref = await rodarGitLimitado(gitExe, pastaProjeto, ['rev-parse', '--show-prefix'], 64 * 1024, sinal)
+  if (rPref.codigo !== 0) {
+    throw new Error(`Falha ao consultar prefixo Git: ${rPref.stderr.trim()}`)
+  }
+  const topo = rTopo.stdout.trim()
+  const prefixo = rPref.stdout.replace(/\r?\n$/, '').replaceAll('\\', '/')
+  const escopo = prefixo ? `:(top,literal)${prefixo.slice(0, -1)}` : '.'
+  return { topo, prefixo, escopo }
+}
+
+function extrairArquivosNumstat(numstat: string): { arquivos: string[]; binarios: string[] } {
+  const arquivos: string[] = []
+  const binarios: string[] = []
+  const tokens = numstat.split('\0').filter(Boolean)
+  for (const token of tokens) {
+    const tab1 = token.indexOf('\t')
+    const tab2 = tab1 >= 0 ? token.indexOf('\t', tab1 + 1) : -1
+    if (tab1 < 0 || tab2 < 0) continue
+    const add = token.slice(0, tab1)
+    const del = token.slice(tab1 + 1, tab2)
+    const caminho = token.slice(tab2 + 1)
+    if (!caminho) continue
+    arquivos.push(caminho)
+    if (add === '-' && del === '-') binarios.push(caminho)
+  }
+  return { arquivos, binarios }
 }
 
 export async function ehRepositorioGit(pastaProjeto: string): Promise<boolean> {
-  const r = await rodarGit(pastaProjeto, ['rev-parse', '--is-inside-work-tree'])
-  return r.ok && r.stdout.trim() === 'true'
+  try {
+    const gitExe = resolverGit(pastaProjeto)
+    const r = await rodarGitLimitado(gitExe, pastaProjeto, ['rev-parse', '--is-inside-work-tree'], 1024)
+    return r.codigo === 0 && r.stdout.trim() === 'true'
+  } catch {
+    return false
+  }
+}
+
+/** Branch atual (vale antes do primeiro commit) ou HEAD curto se detached; `undefined` em qualquer falha. */
+async function obterRamo(pastaProjeto: string): Promise<string | undefined> {
+  try {
+    const gitExe = resolverGit(pastaProjeto)
+    for (const args of [['symbolic-ref', '--short', 'HEAD'], ['rev-parse', '--short', 'HEAD']]) {
+      const r = await rodarGitLimitado(gitExe, pastaProjeto, args, 4 * 1024)
+      // Saída cortada não é um nome confiável.
+      if (r.codigo === 0 && !r.excedeu && r.stdout.trim()) return r.stdout.trim()
+    }
+  } catch {
+    // Sem Git ou erro de execução: sem ramo.
+  }
+  return undefined
+}
+
+/** Todos os campos vêm da mesma pasta, mesmo que a sessão troque durante a consulta. */
+export async function obterInfoProjeto(pastaProjeto: string): Promise<{ pasta: string; ehGit: boolean; ramo?: string }> {
+  const ehGit = await ehRepositorioGit(pastaProjeto)
+  const ramo = ehGit ? await obterRamo(pastaProjeto) : undefined
+  return { pasta: pastaProjeto, ehGit, ...(ramo ? { ramo } : {}) }
 }
 
 export async function inicializarGit(pastaProjeto: string): Promise<void> {
-  const r = await rodarGit(pastaProjeto, ['init'])
-  if (!r.ok) {
+  const gitExe = resolverGit(pastaProjeto)
+  const r = await rodarGitLimitado(gitExe, pastaProjeto, ['init'], 64 * 1024)
+  if (r.codigo !== 0) {
     throw new Error(`Falha ao inicializar Git: ${r.stderr.trim() || 'erro desconhecido'}`)
   }
 }
 
-function formatarArquivoUntracked(
-  pastaProjeto: string,
-  relativo: string
-): { texto: string; omitido: boolean } {
-  const caminho = join(pastaProjeto, relativo)
+export async function obterIdentificacaoProjeto(pastaProjeto: string, sinal?: AbortSignal): Promise<string> {
+  return (await obterDiffProjeto(pastaProjeto, sinal)).identificacao
+}
+
+function formatarArquivoNovo(
+  topo: string,
+  relativo: string,
+  hash: ReturnType<typeof createHash>
+): { texto: string; omitido: boolean; motivo?: 'sensivel' | 'binario' | 'grande' | 'erro' } {
+  const cabeca = `diff --git a/${relativo} b/${relativo}\nnew file mode 100644\n--- /dev/null\n+++ b/${relativo}`
+  if (ehCaminhoSensivel(relativo)) {
+    return {
+      texto: `${cabeca}\n[conteúdo omitido: arquivo sensível]`,
+      omitido: true,
+      motivo: 'sensivel'
+    }
+  }
+
+  const caminho = join(topo, relativo)
   try {
-    const st = statSync(caminho)
-    if (!st.isFile()) return { texto: '', omitido: false }
-    const cabeca = `diff --git a/${relativo} b/${relativo}\nnew file mode 100644\n--- /dev/null\n+++ b/${relativo}`
+    const st = lstatSync(caminho)
+    if (!st.isFile()) return { texto: '', omitido: true, motivo: 'erro' }
     if (st.size > LIMITE_UNTRACKED_BYTES) {
       return {
         texto: `${cabeca}\n[arquivo novo omitido: ${st.size} bytes]`,
-        omitido: true
+        omitido: true,
+        motivo: 'grande'
       }
     }
-    const buf = readFileSync(caminho)
-    if (buf.includes(0)) {
+
+    const buf = Buffer.allocUnsafe(st.size)
+    const fd = openSync(caminho, 'r')
+    let total = 0
+    try {
+      while (total < st.size) {
+        const lidos = readSync(fd, buf, total, st.size - total, total)
+        if (lidos <= 0) break
+        total += lidos
+      }
+    } finally {
+      closeSync(fd)
+    }
+    if (total !== st.size) return { texto: '', omitido: true, motivo: 'erro' }
+    const fatia = buf.subarray(0, total)
+    hash.update(createHash('sha256').update(fatia).digest())
+    if (fatia.includes(0)) {
       return {
         texto: `${cabeca}\n[arquivo binário novo omitido: ${st.size} bytes]`,
-        omitido: true
+        omitido: true,
+        motivo: 'binario'
       }
     }
-    const linhas = buf.toString('utf8').replace(/\r\n/g, '\n').split('\n')
+    const linhas = fatia.toString('utf8').replace(/\r\n/g, '\n').split('\n')
     if (linhas.at(-1) === '') linhas.pop()
     return {
       texto: `${cabeca}\n@@ -0,0 +1,${linhas.length} @@\n${linhas.map((l) => '+' + l).join('\n')}`,
       omitido: false
     }
   } catch {
-    return { texto: '', omitido: true }
+    return {
+      texto: `${cabeca}\n[arquivo novo ilegível]`,
+      omitido: true,
+      motivo: 'erro'
+    }
   }
 }
 
 /**
- * Calcula o diff real do projeto diretamente via `git`, incluindo mudanças
- * staged, unstaged e arquivos novos não rastreados (inclusive dentro de
- * diretórios novos). Propaga falhas de `git diff` e sinaliza omissões/truncamento.
+ * Calcula o diff real do projeto respeitando o escopo (`--show-toplevel` + `--show-prefix`),
+ * separado em três seções (índice, alterações locais e arquivos novos), sanitizado contra
+ * credenciais, com detecção de binários, identificação SHA-256 e corte seguro por bytes UTF-8.
  */
-export async function obterDiffProjeto(pastaProjeto: string): Promise<DiffProjeto> {
-  if (!(await ehRepositorioGit(pastaProjeto))) {
-    throw new Error('A pasta do projeto não é um repositório Git.')
+export async function obterDiffProjeto(pastaProjeto: string, sinal?: AbortSignal): Promise<DiffProjeto> {
+  const gitExe = resolverGit(pastaProjeto)
+  const { topo, prefixo, escopo } = await obterEscopoGit(gitExe, pastaProjeto, sinal)
+
+  const registro = prefixo + 'docs/vereditos.md'
+  // Apenas o registro local pode mudar no Veredito. O índice sempre entra na íntegra.
+  const [head, indiceGlobal, numIndice, numLocal, diffIndice, diffLocal, diffRegistro, rNovos] = await Promise.all([
+    rodarGitLimitado(gitExe, topo, ['rev-parse', '--verify', 'HEAD'], 1024, sinal),
+    rodarGitLimitado(gitExe, topo, ['diff', '--cached', ...FLAGS_DIFF, '--name-only', '-z'], 4 * 1024 * 1024, sinal),
+    rodarGitLimitado(gitExe, topo, ['diff', '--cached', ...FLAGS_DIFF, '--numstat', '-z', '--', escopo], 4 * 1024 * 1024, sinal),
+    rodarGitLimitado(gitExe, topo, ['diff', ...FLAGS_DIFF, '--numstat', '-z', '--', escopo], 4 * 1024 * 1024, sinal),
+    rodarGitLimitado(gitExe, topo, ['diff', '--cached', ...FLAGS_DIFF, '--', escopo], LIMITE_SECAO_BYTES, sinal),
+    rodarGitLimitado(gitExe, topo, ['diff', ...FLAGS_DIFF, '--', escopo, ':(top,literal,exclude)' + registro], LIMITE_SECAO_BYTES, sinal),
+    rodarGitLimitado(gitExe, topo, ['diff', ...FLAGS_DIFF, '--', ':(top,literal)' + registro], LIMITE_SECAO_BYTES, sinal),
+    rodarGitLimitado(gitExe, topo, ['ls-files', '--others', '--exclude-standard', '-z', '--', escopo], 4 * 1024 * 1024, sinal)
+  ])
+
+  if (indiceGlobal.codigo || indiceGlobal.excedeu || numIndice.excedeu || numLocal.excedeu || diffRegistro.codigo) {
+    throw new Error('Não foi possível conferir o índice completo e as alterações locais.')
+  }
+  const preparados = indiceGlobal.stdout.split('\0').filter(Boolean)
+  const impedimentoCommit = preparados.length === 0
+    ? 'Índice vazio. Prepare os arquivos desejados e peça nova revisão antes do commit.'
+    : preparados.some((nome) => !nome.startsWith(prefixo))
+      ? 'O índice contém alterações fora da pasta revisada. Confira o índice completo antes do commit.'
+      : undefined
+  if (numIndice.codigo !== 0) throw new Error(`Falha ao consultar numstat do índice: ${numIndice.stderr.trim()}`)
+  if (numLocal.codigo !== 0) throw new Error(`Falha ao consultar numstat local: ${numLocal.stderr.trim()}`)
+  if (diffIndice.codigo !== 0) throw new Error(`Falha ao calcular diff do índice: ${diffIndice.stderr.trim()}`)
+  if (diffLocal.codigo !== 0) throw new Error(`Falha ao calcular diff local: ${diffLocal.stderr.trim()}`)
+  if (rNovos.codigo !== 0 || rNovos.excedeu) {
+    throw new Error(`Falha ao listar arquivos novos: ${rNovos.stderr.trim() || 'limite excedido'}`)
   }
 
-  const statusRes = await rodarGit(pastaProjeto, ['status', '--porcelain=v1', '-z', '-uall'])
-  if (!statusRes.ok) {
-    throw new Error(`Falha ao consultar git status: ${statusRes.stderr.trim()}`)
-  }
+  const statIndice = extrairArquivosNumstat(numIndice.stdout)
+  const statLocal = extrairArquivosNumstat(numLocal.stdout)
+  const novos = rNovos.stdout.split('\0').filter(Boolean).sort()
 
-  const arquivosSet = new Set<string>()
-  const untracked: string[] = []
-  const tokens = statusRes.stdout.split('\0').filter(Boolean)
-  for (let i = 0; i < tokens.length; i++) {
-    const entrada = tokens[i]!
-    const codigo = entrada.slice(0, 2)
-    const caminho = entrada.slice(3)
-    if (caminho) arquivosSet.add(caminho)
-    if (codigo === '??' && caminho) untracked.push(caminho)
-    // Em renames/cópias (`R`/`C`), o próximo token nulo é o caminho original.
-    if ((codigo[0] === 'R' || codigo[0] === 'C') && i + 1 < tokens.length) {
-      i++
+  // A identificação usa exatamente os dados coletados para o Parecer. Não há
+  // uma segunda leitura do índice entre a captura do diff e o cálculo da identidade.
+  const codigo = createHash('sha256')
+  const documento = createHash('sha256').update(diffRegistro.stdout)
+  codigo.update(JSON.stringify([head.codigo === 0 ? head.stdout : null, prefixo, preparados,
+    diffIndice.stdout, diffLocal.stdout]))
+
+  const sensiveisOmitidos = new Set<string>()
+  const binariosOmitidos = new Set<string>()
+  const grandesOmitidos = new Set<string>()
+  const errosOmitidos = new Set<string>()
+  let linhasRedigidas = 0
+  let truncado = diffIndice.excedeu || diffLocal.excedeu || diffRegistro.excedeu
+
+  for (const b of [...statIndice.binarios, ...statLocal.binarios]) binariosOmitidos.add(b)
+
+  const sanIndice = sanitizarDiff(diffIndice.stdout.replace(/\n$/, ''))
+  const sanLocal = sanitizarDiff((diffLocal.stdout + diffRegistro.stdout).replace(/\n$/, ''))
+  for (const s of [...sanIndice.arquivosOmitidos, ...sanLocal.arquivosOmitidos]) sensiveisOmitidos.add(s)
+  linhasRedigidas += sanIndice.linhasRedigidas + sanLocal.linhasRedigidas
+
+  const blocosNovos: string[] = []
+  let saldo = LIMITE_DIFF_TOTAL_BYTES - Buffer.byteLength(sanIndice.texto) - Buffer.byteLength(sanLocal.texto)
+  for (const rel of novos) {
+    if (saldo <= 0) {
+      truncado = true
+      break
+    }
+    const hash = rel === registro ? documento : codigo
+    hash.update(JSON.stringify(rel))
+    const f = formatarArquivoNovo(topo, rel, hash)
+    saldo -= Buffer.byteLength(f.texto) + 2
+    if (f.motivo === 'sensivel') sensiveisOmitidos.add(rel)
+    if (f.motivo === 'binario') binariosOmitidos.add(rel)
+    if (f.motivo === 'grande') grandesOmitidos.add(rel)
+    if (f.motivo === 'erro') errosOmitidos.add(rel)
+    if (f.texto) {
+      if (f.motivo === 'sensivel') {
+        blocosNovos.push(f.texto)
+      } else {
+        const san = sanitizarDiff(f.texto)
+        for (const s of san.arquivosOmitidos) sensiveisOmitidos.add(s)
+        linhasRedigidas += san.linhasRedigidas
+        saldo -= Math.max(0, Buffer.byteLength(san.texto) - Buffer.byteLength(f.texto))
+        blocosNovos.push(san.texto)
+      }
     }
   }
 
-  const temHead = (await rodarGit(pastaProjeto, ['rev-parse', '--verify', 'HEAD'])).ok
-  const partesDiff: string[] = []
-  if (temHead) {
-    const r = await rodarGit(pastaProjeto, ['diff', 'HEAD', '--no-color'])
-    if (!r.ok) {
-      throw new Error(`Falha ao calcular git diff HEAD: ${r.stderr.trim() || 'erro desconhecido'}`)
-    }
-    if (r.stdout.trim()) partesDiff.push(r.stdout.trimEnd())
-  } else {
-    const staged = await rodarGit(pastaProjeto, ['diff', '--cached', '--no-color'])
-    if (!staged.ok) {
-      throw new Error(`Falha ao calcular git diff --cached: ${staged.stderr.trim() || 'erro desconhecido'}`)
-    }
-    if (staged.stdout.trim()) partesDiff.push(staged.stdout.trimEnd())
-    const unstaged = await rodarGit(pastaProjeto, ['diff', '--no-color'])
-    if (!unstaged.ok) {
-      throw new Error(`Falha ao calcular git diff: ${unstaged.stderr.trim() || 'erro desconhecido'}`)
-    }
-    if (unstaged.stdout.trim()) partesDiff.push(unstaged.stdout.trimEnd())
+  const secoes: string[] = []
+  if (sanIndice.texto.trim()) {
+    secoes.push('### Alterações preparadas (índice — é o que entra no próximo commit)', sanIndice.texto)
+  }
+  if (sanLocal.texto.trim()) {
+    secoes.push('### Alterações locais não preparadas', sanLocal.texto)
+  }
+  if (blocosNovos.length > 0) {
+    secoes.push('### Arquivos novos não rastreados', blocosNovos.join('\n\n'))
   }
 
-  const arquivosOmitidos: string[] = []
-  for (const rel of untracked) {
-    const bloco = formatarArquivoUntracked(pastaProjeto, rel)
-    if (bloco.omitido) arquivosOmitidos.push(rel)
-    if (bloco.texto) partesDiff.push(bloco.texto)
-  }
+  const bruto = secoes.join('\n\n')
+  const arquivosSet = new Set<string>([...statIndice.arquivos, ...statLocal.arquivos, ...novos])
+  const vazio = arquivosSet.size === 0 && bruto.trim().length === 0
 
-  const bruto = partesDiff.join('\n\n')
-  const vazio = bruto.trim().length === 0
-  let texto = bruto
-  let truncado = arquivosOmitidos.length > 0
-  if (Buffer.byteLength(bruto, 'utf8') > LIMITE_DIFF_TOTAL_BYTES) {
+  const avisoTruncamento = '\n\n[... diff truncado em 256 KiB ...]'
+  const corte = cortarUtf8(bruto, LIMITE_DIFF_TOTAL_BYTES - Buffer.byteLength(avisoTruncamento))
+  let texto = corte.texto
+  if (corte.truncado || truncado) {
     truncado = true
-    texto = bruto.slice(0, LIMITE_DIFF_TOTAL_BYTES) + '\n\n[... diff truncado por tamanho ...]'
+    texto = `${corte.texto}${avisoTruncamento}`
   }
 
+  const motivosIncompleto: string[] = []
+  if (sensiveisOmitidos.size > 0) {
+    const lista = [...sensiveisOmitidos].sort()
+    motivosIncompleto.push(`${lista.length} arquivo(s) sensível(is) omitido(s): ${lista.join(', ')}`)
+  }
+  if (binariosOmitidos.size > 0) {
+    const lista = [...binariosOmitidos].sort()
+    motivosIncompleto.push(`${lista.length} binário(s) omitido(s): ${lista.join(', ')}`)
+  }
+  if (grandesOmitidos.size > 0) {
+    const lista = [...grandesOmitidos].sort()
+    motivosIncompleto.push(`${lista.length} arquivo(s) novo(s) grande(s) omitido(s): ${lista.join(', ')}`)
+  }
+  if (errosOmitidos.size > 0) {
+    const lista = [...errosOmitidos].sort()
+    motivosIncompleto.push(`${lista.length} arquivo(s) novo(s) ilegível(is): ${lista.join(', ')}`)
+  }
+  if (linhasRedigidas > 0) {
+    motivosIncompleto.push(`${linhasRedigidas} linha(s) redigida(s)`)
+  }
+  if (truncado) {
+    motivosIncompleto.push('diff truncado em 256 KiB')
+  }
+
+  const arquivosOmitidos = [
+    ...new Set([...sensiveisOmitidos, ...binariosOmitidos, ...grandesOmitidos, ...errosOmitidos])
+  ].sort()
+
+  const identificacaoCodigo = codigo.digest('hex')
+  const identificacao = createHash('sha256')
+    .update(identificacaoCodigo)
+    .update(documento.digest())
+    .update(JSON.stringify(motivosIncompleto))
+    .digest('hex')
   return {
+    identificacaoCodigo,
+    impedimentoCommit,
     texto,
     vazio,
+    incompleto: motivosIncompleto.length > 0,
+    motivosIncompleto,
     truncado,
     arquivos: [...arquivosSet].sort(),
-    arquivosOmitidos: arquivosOmitidos.sort()
+    arquivosOmitidos,
+    arquivosPorSecao: {
+      indice: [...new Set(statIndice.arquivos)].sort(),
+      local: [...new Set(statLocal.arquivos)].sort(),
+      novos
+    },
+    identificacao,
+    topo,
+    prefixo
   }
 }

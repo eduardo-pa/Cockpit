@@ -1,4 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { isAbsolute } from 'node:path'
+import { caminhoSistema } from '../resolver-executavel'
 
 export interface OpcoesExecucaoCli {
   comando: string
@@ -20,65 +22,49 @@ export interface ResultadoExecucaoCli {
 const TIMEOUT_PADRAO_MS = 180_000
 const LIMITE_BUFFER_PADRAO_BYTES = 8 * 1024 * 1024
 
-function precisaCmdNoWindows(comando: string): boolean {
-  if (process.platform !== 'win32') return false
-  return !comando.toLowerCase().endsWith('.exe')
-}
-
-function escaparArgCmd(arg: string): string {
-  // Nunca passa metacaracteres de expansão/injeção para o cmd.exe.
-  if (/[%!"^&|<>()\r\n]/.test(arg)) {
-    throw new Error(`Argumento contém caractere não permitido ao invocar via cmd.exe: ${arg.slice(0, 40)}`)
-  }
-  return /\s/.test(arg) ? `"${arg}"` : arg
-}
-
 function encerrarArvoreProcesso(filho: ChildProcess): void {
-  if (process.platform === 'win32' && filho.pid) {
-    execFile('taskkill', ['/PID', String(filho.pid), '/T', '/F'], { windowsHide: true }, () => {
-      // Melhor esforço: o processo pode já ter saído.
-    })
+  const encerrarFilho = (): void => {
+    try {
+      filho.kill()
+    } catch {
+      // Processo pode já ter encerrado.
+    }
   }
-  try {
-    filho.kill()
-  } catch {
-    // Processo pode já ter encerrado.
+  if (process.platform === 'win32' && filho.pid && filho.exitCode === null) {
+    // O taskkill precisa encontrar o pai vivo para localizar os descendentes.
+    execFile(caminhoSistema('taskkill.exe'), ['/PID', String(filho.pid), '/T', '/F'],
+      { windowsHide: true, timeout: 5000 }, (erro) => {
+        if (erro && filho.exitCode === null) encerrarFilho()
+      })
+    return
   }
+  encerrarFilho()
 }
 
 /**
- * Executa um CLI externo com segurança: stdin via pipe, timeout, AbortSignal,
- * limite de saída e encerramento da árvore de processos no Windows.
+ * Executa um CLI externo com caminho absoluto confiável (sem passar por `cmd.exe`),
+ * stdin via pipe, timeout, AbortSignal, limite de saída e encerramento da árvore
+ * de processos no Windows.
  */
 export function executarCli(opcoes: OpcoesExecucaoCli): Promise<ResultadoExecucaoCli> {
   const timeoutMs = opcoes.timeoutMs ?? TIMEOUT_PADRAO_MS
   const limiteBuffer = opcoes.limiteBufferBytes ?? LIMITE_BUFFER_PADRAO_BYTES
 
   return new Promise((resolve, reject) => {
+    if (!isAbsolute(opcoes.comando)) {
+      reject(new Error(`Comando precisa ser um caminho absoluto confiável: ${opcoes.comando}`))
+      return
+    }
     if (opcoes.sinal?.aborted) {
       reject(new Error('Execução cancelada antes de iniciar.'))
       return
     }
 
-    const usarCmd = precisaCmdNoWindows(opcoes.comando)
-    let arquivo = opcoes.comando
-    let args = opcoes.args
-    if (usarCmd) {
-      try {
-        arquivo = process.env['ComSpec'] ?? 'cmd.exe'
-        args = ['/d', '/s', '/c', [opcoes.comando, ...opcoes.args].map(escaparArgCmd).join(' ')]
-      } catch (erro) {
-        reject(erro instanceof Error ? erro : new Error(String(erro)))
-        return
-      }
-    }
-
-    const filho = spawn(arquivo, args, {
+    const filho = spawn(opcoes.comando, opcoes.args, {
       cwd: opcoes.cwd,
-      env: opcoes.env ?? process.env,
+      env: { ...(opcoes.env ?? process.env), NoDefaultCurrentDirectoryInExePath: '1' },
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      ...(usarCmd ? { windowsVerbatimArguments: true } : {})
+      windowsHide: true
     })
 
     const stdoutChunks: Buffer[] = []
@@ -110,6 +96,7 @@ export function executarCli(opcoes: OpcoesExecucaoCli): Promise<ResultadoExecuca
     filho.stdin.on('error', () => {})
 
     filho.stdout.on('data', (chunk: Buffer) => {
+      if (finalizado) return
       stdoutBytes += chunk.length
       if (stdoutBytes > limiteBuffer) {
         concluirErro(new Error(`Saída stdout de "${opcoes.comando}" excedeu ${limiteBuffer} bytes.`))
@@ -119,6 +106,7 @@ export function executarCli(opcoes: OpcoesExecucaoCli): Promise<ResultadoExecuca
     })
 
     filho.stderr.on('data', (chunk: Buffer) => {
+      if (finalizado) return
       stderrBytes += chunk.length
       if (stderrBytes > limiteBuffer) {
         concluirErro(new Error(`Saída stderr de "${opcoes.comando}" excedeu ${limiteBuffer} bytes.`))

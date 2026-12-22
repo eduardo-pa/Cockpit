@@ -1,5 +1,7 @@
+import { MARCA_REDIGIDO, sanitizarDiff, sanitizarTexto } from './protecao-credenciais'
+
 export type NomeAgente = 'claude' | 'agy' | 'codex'
-export type NomeRevisor = 'agy' | 'codex'
+export type NomeRevisor = NomeAgente
 
 export interface Achado {
   titulo: string
@@ -28,7 +30,8 @@ export interface EntradaRevisao {
   tarefa: string
   resumoMudanca: string
   diff: string
-  diffTruncado?: boolean
+  diffIncompleto?: boolean
+  motivosIncompleto?: string[]
   agentsMd?: string
   vereditosMd?: string
   argumentosConstrutor?: string
@@ -75,10 +78,11 @@ export const SCHEMA_PARECER_REVISOR = {
         properties: {
           titulo: { type: 'string' },
           detalhe: { type: 'string' },
-          arquivo: { type: 'string' },
-          linha: { type: 'integer' }
+          arquivo: { type: 'string', description: 'String vazia quando não houver localização.' },
+          linha: { type: 'integer', description: '0 quando não houver localização.' }
         },
-        required: ['titulo', 'detalhe'],
+        // Schema strict do Codex: toda propriedade precisa estar em `required`.
+        required: ['titulo', 'detalhe', 'arquivo', 'linha'],
         additionalProperties: false
       }
     },
@@ -90,10 +94,10 @@ export const SCHEMA_PARECER_REVISOR = {
         properties: {
           titulo: { type: 'string' },
           detalhe: { type: 'string' },
-          arquivo: { type: 'string' },
-          linha: { type: 'integer' }
+          arquivo: { type: 'string', description: 'String vazia quando não houver localização.' },
+          linha: { type: 'integer', description: '0 quando não houver localização.' }
         },
-        required: ['titulo', 'detalhe'],
+        required: ['titulo', 'detalhe', 'arquivo', 'linha'],
         additionalProperties: false
       }
     }
@@ -105,12 +109,42 @@ export const SCHEMA_PARECER_REVISOR = {
 const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const numeroNaoNegativo = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
 
-export function montarPromptRevisao(entrada: EntradaRevisao): string {
-  const avisoDiff = entrada.diffTruncado
-    ? 'ATENÇÃO: o diff abaixo está TRUNCADO ou com arquivos grandes omitidos. Não assuma que partes ausentes estão corretas; aponte a lacuna caso impeça validar a mudança.'
-    : 'Todo o diff real calculado pelo Cockpit está incluído abaixo.'
+/** Mesmo texto usado por `rodadas.ts`; comparado por igualdade para não duplicar o motivo. */
+export const MOTIVO_DADOS_SENSIVEIS = 'Dados sensíveis omitidos do contexto da revisão'
+
+export function montarPromptRevisao(entradaBruta: EntradaRevisao): string {
+  // Defesa em profundidade: o prompt sai para processos externos, então tudo é saneado de novo.
+  // Reaplicar é idempotente (não duplica `[REDIGIDO]`); o aviso só é acrescentado uma vez.
+  let redigiu = entradaBruta.diff.includes(MARCA_REDIGIDO)
+  const limpar = (texto: string | undefined): string => {
+    if (texto === undefined) return ''
+    const r = sanitizarTexto(texto)
+    if (r.redigido || texto.includes(MARCA_REDIGIDO)) redigiu = true
+    return r.texto
+  }
+  const diffSeguro = sanitizarDiff(entradaBruta.diff)
+  if (diffSeguro.linhasRedigidas > 0 || diffSeguro.arquivosOmitidos.length > 0) redigiu = true
+  const entrada: EntradaRevisao = {
+    ...entradaBruta,
+    tarefa: limpar(entradaBruta.tarefa),
+    resumoMudanca: limpar(entradaBruta.resumoMudanca),
+    diff: diffSeguro.texto,
+    ...(entradaBruta.agentsMd !== undefined ? { agentsMd: limpar(entradaBruta.agentsMd) } : {}),
+    ...(entradaBruta.vereditosMd !== undefined ? { vereditosMd: limpar(entradaBruta.vereditosMd) } : {}),
+    ...(entradaBruta.argumentosConstrutor !== undefined
+      ? { argumentosConstrutor: limpar(entradaBruta.argumentosConstrutor) }
+      : {})
+  }
+  const motivosLista = (entradaBruta.motivosIncompleto ?? []).map(limpar)
+  if (redigiu && !motivosLista.includes(MOTIVO_DADOS_SENSIVEIS)) motivosLista.push(MOTIVO_DADOS_SENSIVEIS)
+  const diffIncompleto = entradaBruta.diffIncompleto === true || redigiu
+
+  const motivos = motivosLista.length ? ` Motivos: ${motivosLista.join('; ')}.` : ''
+  const avisoDiff = diffIncompleto
+    ? `ATENÇÃO: o diff abaixo está INCOMPLETO ou teve conteúdo omitido/redigido.${motivos} Não assuma que partes ausentes estão corretas; aponte a lacuna caso impeça validar a mudança.`
+    : 'Todo o diff real calculado pelo Cockpit está incluído abaixo, dividido em alterações preparadas (índice — o que entra no próximo commit salvo instrução em contrário), alterações locais não preparadas e arquivos novos não rastreados.'
   const secoes: string[] = [
-    'Você é um Revisor independente do projeto Cockpit.',
+    'Você é um Revisor independente da mudança feita no projeto do diff abaixo.',
     `NÃO execute comandos de shell nem modifique arquivos; ${avisoDiff}`,
     'Devolva EXCLUSIVAMENTE um objeto JSON conforme o schema pedido (`semBloqueantes`, `resumo`, `bloqueantes`, `sugestoes`).',
     'Classifique como `bloqueantes` apenas bugs reais, falhas de segurança, requisitos/ADRs quebrados ou lacunas graves de teste.',
@@ -213,8 +247,43 @@ export function parsearParecerRevisor(revisor: NomeRevisor, texto: string, uso?:
   }
 }
 
+/** Só a mensagem útil: desembrulha o JSON de erro da API, saneia e limita. */
+export function mensagemErroCodex(bruto: unknown): string | undefined {
+  if (typeof bruto !== 'string' || !bruto.trim()) return undefined
+  let texto = bruto
+  try {
+    const json: unknown = JSON.parse(bruto)
+    const interno = ehObjeto(json) && ehObjeto(json['error']) ? json['error'] : json
+    if (ehObjeto(interno) && typeof interno['message'] === 'string') texto = interno['message']
+  } catch {
+    // Texto simples.
+  }
+  return sanitizarTexto(texto.trim()).texto.slice(0, 500)
+}
+
+function erroDoEvento(evento: Record<string, unknown>): string | undefined {
+  if (evento['type'] === 'error') return mensagemErroCodex(evento['message'])
+  if (evento['type'] === 'turn.failed' && ehObjeto(evento['error'])) return mensagemErroCodex(evento['error']['message'])
+  return undefined
+}
+
+/** Último diagnóstico de erro presente no JSONL do Codex. */
+export function extrairErroCodex(stdout: string): string | undefined {
+  let ultimo: string | undefined
+  for (const linha of stdout.split(/\r?\n/)) {
+    try {
+      const evento: unknown = JSON.parse(linha)
+      if (ehObjeto(evento)) ultimo = erroDoEvento(evento) ?? ultimo
+    } catch {
+      continue
+    }
+  }
+  return ultimo
+}
+
 export function parsearSaidaCodexJsonl(stdout: string): { texto: string; uso?: UsoTokens } {
   let textoFinal = ''
+  let concluido = false
   let entrada = 0
   let saida = 0
   let temUso = false
@@ -231,17 +300,28 @@ export function parsearSaidaCodexJsonl(stdout: string): { texto: string; uso?: U
     if (!ehObjeto(evento)) continue
 
     if (evento['type'] === 'error') {
-      const msg = typeof evento['message'] === 'string' ? evento['message'] : 'falha informada pelo Codex'
-      throw new ErroRespostaRevisor('codex', msg)
+      throw new ErroRespostaRevisor('codex', erroDoEvento(evento) ?? 'falha informada pelo Codex')
+    }
+
+    // Um agent_message anterior não vale se o turno terminou em falha.
+    if (evento['type'] === 'turn.failed') {
+      throw new ErroRespostaRevisor('codex', erroDoEvento(evento) ?? 'turno falhou no Codex')
+    }
+
+    if (evento['type'] === 'turn.started') {
+      textoFinal = ''
+      concluido = false
     }
 
     if (evento['type'] === 'item.completed' && ehObjeto(evento['item'])) {
       const item = evento['item']
       if (item['type'] === 'agent_message' && typeof item['text'] === 'string') {
         textoFinal = item['text']
+        concluido = false
       }
     }
 
+    if (evento['type'] === 'turn.completed') concluido = true
     if (evento['type'] === 'turn.completed' && ehObjeto(evento['usage'])) {
       const u = evento['usage']
       entrada += numeroNaoNegativo(u['input_tokens'])
@@ -250,6 +330,7 @@ export function parsearSaidaCodexJsonl(stdout: string): { texto: string; uso?: U
     }
   }
 
+  if (!concluido) throw new ErroRespostaRevisor('codex', 'saída JSONL sem confirmação de conclusão do turno')
   if (!textoFinal.trim()) {
     throw new ErroRespostaRevisor('codex', 'saída JSONL não contém agent_message final')
   }
@@ -258,6 +339,36 @@ export function parsearSaidaCodexJsonl(stdout: string): { texto: string; uso?: U
     texto: textoFinal,
     ...(temUso ? { uso: { entrada, saida, total: entrada + saida, estimativa: false } } : {})
   }
+}
+
+export function parsearSaidaClaudeJson(stdout: string): { texto: string; uso?: UsoTokens } {
+  let envelope: unknown
+  try {
+    envelope = JSON.parse(stdout.trim())
+  } catch {
+    throw new ErroRespostaRevisor('claude', 'envelope JSON não encontrado na saída')
+  }
+  if (!ehObjeto(envelope) || envelope['subtype'] !== 'success' || envelope['is_error'] !== false) {
+    const subtipo = ehObjeto(envelope) ? String(envelope['subtype']) : 'desconhecido'
+    throw new ErroRespostaRevisor('claude', `execução sem sucesso (${subtipo})`)
+  }
+  const saidaEstruturada = envelope['structured_output']
+  if (!ehObjeto(saidaEstruturada)) {
+    throw new ErroRespostaRevisor('claude', 'campo "structured_output" ausente')
+  }
+
+  let uso: UsoTokens | undefined
+  if (ehObjeto(envelope['usage'])) {
+    const u = envelope['usage']
+    const entrada =
+      numeroNaoNegativo(u['input_tokens']) +
+      numeroNaoNegativo(u['cache_creation_input_tokens']) +
+      numeroNaoNegativo(u['cache_read_input_tokens'])
+    const saida = numeroNaoNegativo(u['output_tokens'])
+    uso = { entrada, saida, total: entrada + saida, estimativa: false }
+  }
+
+  return { texto: JSON.stringify(saidaEstruturada), ...(uso ? { uso } : {}) }
 }
 
 export function parsearSaidaAgyJson(stdout: string): { texto: string; uso?: UsoTokens } {

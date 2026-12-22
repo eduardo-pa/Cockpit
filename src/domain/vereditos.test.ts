@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acrescentarVeredito, formatarEntradaVeredito } from './vereditos'
+import { acrescentarVeredito, contemVeredito, formatarEntradaVeredito } from './vereditos'
 
 describe('vereditos', () => {
   it('cria cabeçalho quando o arquivo ainda está vazio', () => {
@@ -46,5 +46,20 @@ describe('vereditos', () => {
     })
     expect(texto).toContain('## 2026-12-22 — Ajuste CSS')
     expect(texto).not.toContain('Tarefa crítica')
+  })
+
+  it('evita duplicar Veredito com o mesmo idVeredito', () => {
+    const ctx = {
+      tarefa: 'T',
+      rodadas: 2,
+      critica: false,
+      decisao: 'Seguir X',
+      criadoEm: '2026-12-22T00:00:00.000Z',
+      idVeredito: 't1:r2'
+    }
+    const primeiro = acrescentarVeredito('', ctx)
+    expect(contemVeredito(primeiro, 't1:r2')).toBe(true)
+    const segundo = acrescentarVeredito(primeiro, ctx)
+    expect(segundo).toBe(primeiro)
   })
 })

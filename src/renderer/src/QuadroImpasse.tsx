@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ROTULO_PARTICIPANTE } from '../../domain/papeis'
 import type { Tarefa } from '../../domain/rodadas'
 
 interface Props {
@@ -7,10 +8,7 @@ interface Props {
   aoEnviarVeredito: (tarefaId: string, decisao: string) => Promise<{ ok: boolean; motivo?: string }>
 }
 
-const ROTULO_REVISOR: Record<'agy' | 'codex', string> = {
-  agy: 'Antigravity',
-  codex: 'Codex'
-}
+const ROTULO_REVISOR = ROTULO_PARTICIPANTE
 
 export function QuadroImpasse({ tarefa, aoVerRevisoes, aoEnviarVeredito }: Props): React.JSX.Element {
   const [decisao, setDecisao] = useState('')

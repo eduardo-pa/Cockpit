@@ -1,10 +1,19 @@
-import type { NomeRevisor, ParecerRevisor, RevisorPort } from './revisor'
+import { MOTIVO_DADOS_SENSIVEIS, type Achado, type NomeRevisor, type ParecerRevisor, type RevisorPort } from './revisor'
+import { sanitizarTexto } from './protecao-credenciais'
 
 export type EstadoTarefa = 'em_andamento' | 'em_revisao' | 'acordo' | 'impasse' | 'erro_revisor'
+export type StatusRodada = 'em_andamento' | 'concluida' | 'falhou' | 'invalidada'
 
 export interface FalhaRevisor {
-  revisor: NomeRevisor
+  revisor: NomeRevisor | 'cockpit'
   mensagem: string
+}
+
+export interface ExecucaoRevisor {
+  revisor: NomeRevisor
+  iniciadaEm: string
+  finalizadaEm?: string
+  estado: 'revisando' | 'concluida' | 'falhou'
 }
 
 export interface Veredito {
@@ -14,12 +23,18 @@ export interface Veredito {
 
 export interface Rodada {
   numero: number
+  status: StatusRodada
   resumoMudanca: string
   argumentosConstrutor?: string
   arquivosDiff: string[]
-  diffTruncado: boolean
+  identificacao: string
+  diffRevisado: string
+  diffIncompleto: boolean
+  motivosIncompleto: string[]
   pareceres: ParecerRevisor[]
   falhas: FalhaRevisor[]
+  /** Ausente no histórico anterior ao progresso em tempo real. */
+  execucoes?: ExecucaoRevisor[]
   criadaEm: string
 }
 
@@ -28,6 +43,7 @@ export interface Tarefa {
   titulo: string
   critica: boolean
   estado: EstadoTarefa
+  identificacaoAcordo?: string
   rodadas: Rodada[]
   veredito?: Veredito
   criadaEm: string
@@ -44,9 +60,13 @@ export interface PedidoRevisao {
 export interface DiffCalculado {
   texto: string
   vazio: boolean
-  truncado: boolean
+  incompleto: boolean
+  motivosIncompleto: string[]
   arquivos: string[]
   arquivosOmitidos?: string[]
+  identificacao: string
+  identificacaoCodigo?: string
+  impedimentoCommit?: string
 }
 
 export interface RespostaRevisao {
@@ -54,16 +74,25 @@ export interface RespostaRevisao {
   textoConstrutor: string
 }
 
+export class ErroSessaoEncerrada extends Error {
+  constructor(mensagem = 'Sessão encerrada durante a Rodada de revisão.') {
+    super(mensagem)
+    this.name = 'ErroSessaoEncerrada'
+  }
+}
+
 export interface PortasOrquestrador {
   revisorPrincipal: RevisorPort
   revisorSecundario: RevisorPort
   pastaProjeto: string
   limiteRodadas?: number
+  sinal?: AbortSignal
   obterDiff(): Promise<DiffCalculado>
+  obterIdentificacao(): Promise<string>
   lerAgentsMd(): Promise<string | undefined>
   lerVereditosMd(): Promise<string | undefined>
-  gravarVeredito(tarefa: Tarefa, veredito: Veredito): Promise<void>
-  aguardarVeredito(tarefa: Tarefa): Promise<Veredito>
+  /** Deve resolver apenas depois que o Veredito tiver sido persistido com sucesso. */
+  aguardarVeredito(tarefa: Tarefa): Promise<Veredito & { registroEsperado?: string; registroAnterior?: string }>
   aoAtualizar?: (tarefa: Tarefa) => void | Promise<void>
   aoRegistrarParecer?: (tarefa: Tarefa, rodada: number, parecer: ParecerRevisor) => void | Promise<void>
   gerarId?: () => string
@@ -76,13 +105,15 @@ function clonarTarefa(t: Tarefa): Tarefa {
     rodadas: t.rodadas.map((r) => ({
       ...r,
       arquivosDiff: [...r.arquivosDiff],
+      motivosIncompleto: [...r.motivosIncompleto],
       pareceres: r.pareceres.map((p) => ({
         ...p,
         bloqueantes: p.bloqueantes.map((b) => ({ ...b })),
         sugestoes: p.sugestoes.map((s) => ({ ...s })),
         ...(p.uso ? { uso: { ...p.uso } } : {})
       })),
-      falhas: r.falhas.map((f) => ({ ...f }))
+      falhas: r.falhas.map((f) => ({ ...f })),
+      ...(r.execucoes ? { execucoes: r.execucoes.map((e) => ({ ...e })) } : {})
     })),
     ...(t.veredito ? { veredito: { ...t.veredito } } : {})
   }
@@ -104,11 +135,33 @@ function formatarAchados(pareceres: ParecerRevisor[]): { bloqueantes: string[]; 
   return { bloqueantes, sugestoes }
 }
 
+function codigoErro(erro: unknown): string {
+  const code = (erro as NodeJS.ErrnoException | undefined)?.code
+  if (typeof code === 'string' && code) return sanitizarTexto(code).texto
+  return sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto
+}
+
+function protegerParecer(parecer: ParecerRevisor): ParecerRevisor {
+  const proteger = (a: Achado): Achado => ({
+    ...a,
+    titulo: sanitizarTexto(a.titulo).texto,
+    detalhe: sanitizarTexto(a.detalhe).texto,
+    ...(a.arquivo ? { arquivo: sanitizarTexto(a.arquivo).texto } : {})
+  })
+  return {
+    ...parecer,
+    resumo: sanitizarTexto(parecer.resumo).texto,
+    bloqueantes: parecer.bloqueantes.map(proteger),
+    sugestoes: parecer.sugestoes.map(proteger)
+  }
+}
+
 /**
  * Núcleo puro da máquina de estados das Rodadas:
  * Tarefa → Rodada 1 → (Acordo | Rodada 2) → (Acordo | Impasse) → Veredito → Acordo.
  *
- * Nunca declara Acordo em falha de Revisor, diff vazio ou diff truncado.
+ * Nunca declara Acordo em falha de Revisor/contexto, diff vazio, diff incompleto
+ * ou quando o repositório muda durante a revisão.
  */
 export class OrquestradorRodadas {
   private readonly limiteRodadas: number
@@ -128,7 +181,14 @@ export class OrquestradorRodadas {
     return this.tarefaAtiva ? clonarTarefa(this.tarefaAtiva) : undefined
   }
 
+  private verificarAtivo(): void {
+    if (this.portas.sinal?.aborted) {
+      throw new ErroSessaoEncerrada()
+    }
+  }
+
   private async notificar(tarefa: Tarefa): Promise<void> {
+    this.verificarAtivo()
     await this.portas.aoAtualizar?.(clonarTarefa(tarefa))
   }
 
@@ -140,46 +200,130 @@ export class OrquestradorRodadas {
     agentsMd: string | undefined,
     vereditosMd: string | undefined
   ): Promise<void> {
+    this.verificarAtivo()
     const entrada = {
       tarefa: tarefa.titulo,
       resumoMudanca: rodada.resumoMudanca,
       diff: diff.texto,
-      diffTruncado: diff.truncado,
+      diffIncompleto: diff.incompleto,
+      motivosIncompleto: [...diff.motivosIncompleto],
       ...(agentsMd ? { agentsMd } : {}),
       ...(vereditosMd ? { vereditosMd } : {}),
       ...(rodada.argumentosConstrutor ? { argumentosConstrutor: rodada.argumentosConstrutor } : {}),
       rodada: rodada.numero
     }
 
-    const resultados = await Promise.allSettled(
-      revisores.map((r) => r.revisar(entrada, { pastaProjeto: this.portas.pastaProjeto }))
-    )
+    const pareceresAntes = [...rodada.pareceres]
+    const falhasAntes = [...rodada.falhas]
+    // Posições fixas: a ordem dos resultados segue a dos Revisores, não a de conclusão.
+    const pareceres: (ParecerRevisor | undefined)[] = revisores.map(() => undefined)
+    const falhas: (FalhaRevisor | undefined)[] = revisores.map(() => undefined)
 
-    for (let i = 0; i < resultados.length; i++) {
-      const res = resultados[i]!
-      const revisor = revisores[i]!
-      if (res.status === 'fulfilled') {
-        rodada.pareceres.push(res.value)
-        await this.portas.aoRegistrarParecer?.(clonarTarefa(tarefa), rodada.numero, res.value)
-      } else {
-        const msg = res.reason instanceof Error ? res.reason.message : String(res.reason)
-        rodada.falhas.push({ revisor: revisor.nome, mensagem: msg })
+    // Fila única: cada notificação termina antes da próxima. Uma falha de callback
+    // não impede registrar os demais Revisores e é relançada no fim.
+    let fila: Promise<void> = Promise.resolve()
+    let erroCallback: { causa: unknown } | undefined
+    const publicar = (passo: () => Promise<void>): void => {
+      fila = fila.then(passo).catch((causa: unknown) => {
+        erroCallback ??= { causa }
+      })
+    }
+
+    const chamadas = revisores.map((revisor, i) => {
+      const execucao: ExecucaoRevisor = {
+        revisor: revisor.nome,
+        iniciadaEm: this.agora().toISOString(),
+        estado: 'revisando'
       }
+      ;(rodada.execucoes ??= []).push(execucao)
+
+      const finalizar = (resultado: { parecer: ParecerRevisor } | { erro: unknown }): void => {
+        const finalizadaEm = this.agora().toISOString()
+        // O estado só muda dentro da fila, para o snapshot nunca adiantar um resultado.
+        publicar(async () => {
+          // Sessão encerrada: descarta o resultado.
+          if (this.portas.sinal?.aborted) return
+          execucao.finalizadaEm = finalizadaEm
+          tarefa.atualizadaEm = finalizadaEm
+          if ('parecer' in resultado) {
+            execucao.estado = 'concluida'
+            pareceres[i] = resultado.parecer
+            rodada.pareceres = [...pareceresAntes, ...pareceres.filter((p) => p !== undefined)]
+            await this.portas.aoRegistrarParecer?.(clonarTarefa(tarefa), rodada.numero, resultado.parecer)
+          } else {
+            execucao.estado = 'falhou'
+            falhas[i] = { revisor: revisor.nome, mensagem: codigoErro(resultado.erro) }
+            rodada.falhas = [...falhasAntes, ...falhas.filter((f) => f !== undefined)]
+          }
+          await this.notificar(tarefa)
+        })
+      }
+
+      const chamar = async (): Promise<ParecerRevisor> =>
+        protegerParecer(
+          await revisor.revisar(entrada, {
+            pastaProjeto: this.portas.pastaProjeto,
+            ...(this.portas.sinal ? { sinal: this.portas.sinal } : {})
+          })
+        )
+      return chamar().then(
+        (parecer) => finalizar({ parecer }),
+        (erro: unknown) => finalizar({ erro })
+      )
+    })
+    publicar(() => this.notificar(tarefa))
+
+    await Promise.all(chamadas)
+    await fila
+
+    // Se a sessão foi encerrada enquanto os Revisores rodavam, descarta tudo.
+    this.verificarAtivo()
+    if (erroCallback) throw erroCallback.causa
+  }
+
+  private async invalidarRodada(tarefa: Tarefa, rodada: Rodada): Promise<RespostaRevisao> {
+    rodada.status = 'invalidada'
+    tarefa.estado = 'em_andamento'
+    tarefa.identificacaoAcordo = undefined
+    tarefa.atualizadaEm = this.agora().toISOString()
+    await this.notificar(tarefa)
+    return {
+      tarefa: clonarTarefa(tarefa),
+      textoConstrutor: 'O repositório mudou durante a revisão; nada foi aprovado. Chame `pedir_revisao` de novo.'
     }
   }
 
   async pedirRevisao(pedido: PedidoRevisao): Promise<RespostaRevisao> {
+    this.verificarAtivo()
     if (this.revisaoEmCurso) {
       throw new Error('Já existe uma Rodada de revisão ou Impasse aguardando conclusão.')
     }
     this.revisaoEmCurso = true
+    let emCurso: { tarefa: Tarefa; rodada: Rodada } | undefined
 
     try {
-      const diff = await this.portas.obterDiff()
+      const captura = await this.portas.obterDiff()
+      const diff = { ...captura, motivosIncompleto: [...captura.motivosIncompleto] }
+      const proteger = (valor: string): string => {
+        const seguro = sanitizarTexto(valor)
+        if (seguro.redigido) {
+          diff.incompleto = true
+          if (!diff.motivosIncompleto.includes(MOTIVO_DADOS_SENSIVEIS)) {
+            diff.motivosIncompleto.push(MOTIVO_DADOS_SENSIVEIS)
+          }
+        }
+        return seguro.texto
+      }
+      diff.texto = proteger(diff.texto)
+      diff.arquivos = diff.arquivos.map(proteger)
+      diff.motivosIncompleto = diff.motivosIncompleto.map(proteger)
+      const titulo = proteger(pedido.tarefa)
+      this.verificarAtivo()
+
       if (diff.vazio) {
         const existente = this.tarefaAtiva ?? {
           id: this.gerarId(),
-          titulo: pedido.tarefa,
+          titulo,
           critica: pedido.tarefaCritica === true,
           estado: 'em_andamento' as const,
           rodadas: [],
@@ -202,7 +346,7 @@ export class OrquestradorRodadas {
         ? this.tarefaAtiva!
         : {
             id: this.gerarId(),
-            titulo: pedido.tarefa,
+            titulo,
             critica: pedido.tarefaCritica === true,
             estado: 'em_revisao',
             rodadas: [],
@@ -212,34 +356,71 @@ export class OrquestradorRodadas {
 
       if (pedido.tarefaCritica === true) tarefa.critica = true
       tarefa.estado = 'em_revisao'
+      tarefa.identificacaoAcordo = undefined
       tarefa.atualizadaEm = agoraIso
       this.tarefaAtiva = tarefa
 
       const rodada: Rodada = {
         numero: tarefa.rodadas.length + 1,
-        resumoMudanca: pedido.resumoMudanca,
-        ...(pedido.argumentosConstrutor ? { argumentosConstrutor: pedido.argumentosConstrutor } : {}),
+        status: 'em_andamento',
+        resumoMudanca: proteger(pedido.resumoMudanca),
+        ...(pedido.argumentosConstrutor ? { argumentosConstrutor: proteger(pedido.argumentosConstrutor) } : {}),
         arquivosDiff: [...diff.arquivos],
-        diffTruncado: diff.truncado,
+        identificacao: diff.identificacao,
+        diffRevisado: diff.texto,
+        diffIncompleto: diff.incompleto,
+        motivosIncompleto: [...diff.motivosIncompleto],
         pareceres: [],
         falhas: [],
         criadaEm: agoraIso
       }
+      emCurso = { tarefa, rodada }
       tarefa.rodadas.push(rodada)
       await this.notificar(tarefa)
 
-      const [agentsMd, vereditosMd] = await Promise.all([
-        this.portas.lerAgentsMd(),
-        this.portas.lerVereditosMd()
-      ])
+      let agentsMd: string | undefined
+      let vereditosMd: string | undefined
+      try {
+        agentsMd = proteger((await this.portas.lerAgentsMd()) ?? '')
+      } catch (erro) {
+        this.verificarAtivo()
+        rodada.falhas.push({ revisor: 'cockpit', mensagem: `Falha ao ler AGENTS.md: ${codigoErro(erro)}` })
+      }
+      try {
+        vereditosMd = proteger((await this.portas.lerVereditosMd()) ?? '')
+      } catch (erro) {
+        this.verificarAtivo()
+        rodada.falhas.push({ revisor: 'cockpit', mensagem: `Falha ao ler docs/vereditos.md: ${codigoErro(erro)}` })
+      }
+      this.verificarAtivo()
+
+      rodada.diffIncompleto = diff.incompleto
+      rodada.motivosIncompleto = [...diff.motivosIncompleto]
+      if (rodada.falhas.length > 0) {
+        rodada.status = 'falhou'
+        tarefa.estado = 'erro_revisor'
+        tarefa.atualizadaEm = this.agora().toISOString()
+        await this.notificar(tarefa)
+        const detalhes = rodada.falhas.map((f) => `- ${f.revisor}: ${f.mensagem}`).join('\n')
+        return {
+          tarefa: clonarTarefa(tarefa),
+          textoConstrutor: [
+            `Atenção: não foi possível iniciar a Rodada ${rodada.numero} por falha de leitura do contexto:`,
+            detalhes,
+            'Pare e peça confirmação explícita do humano no Cockpit antes de prosseguir.'
+          ].join('\n')
+        }
+      }
 
       const revisoresIniciais = tarefa.critica
         ? [this.portas.revisorPrincipal, this.portas.revisorSecundario]
         : [this.portas.revisorPrincipal]
 
       await this.executarRevisores(revisoresIniciais, tarefa, rodada, diff, agentsMd, vereditosMd)
+      this.verificarAtivo()
 
       if (rodada.falhas.length > 0) {
+        rodada.status = 'falhou'
         tarefa.estado = 'erro_revisor'
         tarefa.atualizadaEm = this.agora().toISOString()
         await this.notificar(tarefa)
@@ -254,19 +435,25 @@ export class OrquestradorRodadas {
         }
       }
 
+      // Revalidação antes de Acordo, nova Rodada ou Impasse.
+      const idAtual = await this.portas.obterIdentificacao()
+      this.verificarAtivo()
+      if (idAtual !== rodada.identificacao) {
+        return this.invalidarRodada(tarefa, rodada)
+      }
+
       const achados = formatarAchados(rodada.pareceres)
       const temBloqueante = rodada.pareceres.some((p) => !p.semBloqueantes || p.bloqueantes.length > 0)
 
-      // Nunca declara Acordo automático (nem avança para Impasse sem aviso) se o diff foi truncado.
-      if (diff.truncado) {
+      // Nunca declara Acordo automático (nem avança para Impasse sem aviso) se o diff está incompleto.
+      if (diff.incompleto) {
+        rodada.status = 'falhou'
         tarefa.estado = 'erro_revisor'
         tarefa.atualizadaEm = this.agora().toISOString()
-        const omitidos = diff.arquivosOmitidos?.length
-          ? ` Arquivos omitidos: ${diff.arquivosOmitidos.join(', ')}.`
-          : ''
+        const motivos = diff.motivosIncompleto.join('; ') || 'conteúdo omitido ou truncado'
         rodada.falhas.push({
-          revisor: this.portas.revisorPrincipal.nome,
-          mensagem: `Diff truncado ou incompleto.${omitidos} Confirmação do humano necessária antes do Acordo.`
+          revisor: 'cockpit',
+          mensagem: `Diff incompleto (${motivos}). Confirmação do humano necessária antes do Acordo.`
         })
         await this.notificar(tarefa)
         const extras = temBloqueante
@@ -275,7 +462,7 @@ export class OrquestradorRodadas {
         return {
           tarefa: clonarTarefa(tarefa),
           textoConstrutor: [
-            `Atenção: o diff enviado aos Revisores estava truncado ou continha arquivos omitidos.${omitidos}`,
+            `Atenção: o diff enviado aos Revisores está incompleto (${motivos}).`,
             'O Cockpit não declara Acordo sobre revisão parcial. Pare e peça confirmação explícita do humano antes de prosseguir ou fazer commit.',
             ...extras
           ].join('\n')
@@ -283,20 +470,29 @@ export class OrquestradorRodadas {
       }
 
       if (!temBloqueante) {
+        rodada.status = 'concluida'
         tarefa.estado = 'acordo'
+        tarefa.identificacaoAcordo = rodada.identificacao
         tarefa.atualizadaEm = this.agora().toISOString()
         await this.notificar(tarefa)
         const linhas = [`Acordo alcançado na Rodada ${rodada.numero}! Nenhum Revisor apontou Bloqueantes.`]
         if (achados.sugestoes.length > 0) {
           linhas.push('', 'Sugestões (não impedem o Acordo):', ...achados.sugestoes.map((s) => `- ${s}`))
         }
-        linhas.push('', 'Você pode seguir para o commit conforme o fluxo do Cockpit.')
+        linhas.push(
+          '',
+          'Antes de fazer commit, chame `verificar_commit` para confirmar que o repositório não mudou após o Acordo (o Cockpit não intercepta commits feitos fora deste fluxo — ADR 0002).'
+        )
         return { tarefa: clonarTarefa(tarefa), textoConstrutor: linhas.join('\n') }
       }
 
-      // Conta apenas Rodadas concluídas sem falhas de Revisor para o limite.
-      const rodadasConcluidas = tarefa.rodadas.filter((r) => r.falhas.length === 0).length
+      // Conta apenas Rodadas concluídas (todos os pareceres obrigatórios e sem falhas).
+      const rodadasConcluidas = 1 + tarefa.rodadas.filter(
+        (r) => r.status === 'concluida' && !r.diffIncompleto && r.falhas.length === 0
+      ).length
+
       if (rodadasConcluidas < this.limiteRodadas) {
+        rodada.status = 'concluida'
         tarefa.estado = 'em_andamento'
         tarefa.atualizadaEm = this.agora().toISOString()
         await this.notificar(tarefa)
@@ -315,6 +511,7 @@ export class OrquestradorRodadas {
       // Impasse: garante participação do segundo Revisor (Codex) se ainda não atuou nesta Rodada.
       const jaTemSecundario = rodada.pareceres.some((p) => p.revisor === this.portas.revisorSecundario.nome)
       if (!jaTemSecundario) {
+        this.verificarAtivo()
         await this.executarRevisores(
           [this.portas.revisorSecundario],
           tarefa,
@@ -323,7 +520,9 @@ export class OrquestradorRodadas {
           agentsMd,
           vereditosMd
         )
+        this.verificarAtivo()
         if (rodada.falhas.length > 0) {
+          rodada.status = 'falhou'
           tarefa.estado = 'erro_revisor'
           tarefa.atualizadaEm = this.agora().toISOString()
           await this.notificar(tarefa)
@@ -337,17 +536,36 @@ export class OrquestradorRodadas {
             ].join('\n')
           }
         }
+        const idAposSec = await this.portas.obterIdentificacao()
+        this.verificarAtivo()
+        if (idAposSec !== rodada.identificacao) {
+          return this.invalidarRodada(tarefa, rodada)
+        }
       }
 
+      rodada.status = 'concluida'
       tarefa.estado = 'impasse'
       tarefa.atualizadaEm = this.agora().toISOString()
       // Inicia a espera antes de notificar, evitando corrida se o consumidor responder no próprio callback.
       const promessaVeredito = this.portas.aguardarVeredito(clonarTarefa(tarefa))
-      await this.notificar(tarefa)
-
-      const veredito = await promessaVeredito
-      await this.portas.gravarVeredito(clonarTarefa(tarefa), veredito)
+      const [resolucao] = await Promise.all([promessaVeredito, this.notificar(tarefa)])
+      const { registroEsperado, registroAnterior, ...veredito } = resolucao
+      this.verificarAtivo()
       tarefa.veredito = veredito
+      // Só a escrita local do próprio Veredito pode diferir da captura inicial.
+      const depois = await this.portas.obterDiff()
+      const mesmoCodigo = diff.identificacaoCodigo !== undefined
+        ? depois.identificacaoCodigo === diff.identificacaoCodigo
+        : depois.identificacao === diff.identificacao
+      const registroConfere = (registroAnterior === undefined || registroAnterior === vereditosMd) &&
+        (registroEsperado === undefined || await this.portas.lerVereditosMd() === registroEsperado)
+      this.verificarAtivo()
+      if (!mesmoCodigo || depois.incompleto || !registroConfere) {
+        const resposta = await this.invalidarRodada(tarefa, rodada)
+        resposta.textoConstrutor = `Veredito registrado: ${veredito.decisao}\n${resposta.textoConstrutor}`
+        return resposta
+      }
+      tarefa.identificacaoAcordo = depois.identificacao
       tarefa.estado = 'acordo'
       tarefa.atualizadaEm = this.agora().toISOString()
       await this.notificar(tarefa)
@@ -355,13 +573,25 @@ export class OrquestradorRodadas {
       return {
         tarefa: clonarTarefa(tarefa),
         textoConstrutor: [
-          `Veredito do humano registrado em docs/vereditos.md (diretriz incontestável):`,
+          'Veredito do humano registrado em docs/vereditos.md (diretriz incontestável):',
           '',
           veredito.decisao,
           '',
           'Siga integralmente este Veredito.'
         ].join('\n')
       }
+    } catch (erro) {
+      this.verificarAtivo()
+      if (!emCurso) throw erro
+      const { tarefa, rodada } = emCurso
+      rodada.status = 'falhou'
+      const mensagem = `Falha ao concluir a revisão: ${codigoErro(erro)}`
+      rodada.falhas.push({ revisor: 'cockpit', mensagem })
+      tarefa.estado = 'erro_revisor'
+      tarefa.identificacaoAcordo = undefined
+      tarefa.atualizadaEm = this.agora().toISOString()
+      await this.notificar(tarefa)
+      return { tarefa: clonarTarefa(tarefa), textoConstrutor: mensagem + '. Sem Acordo. Consulte o humano.' }
     } finally {
       this.revisaoEmCurso = false
     }

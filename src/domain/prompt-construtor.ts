@@ -15,17 +15,22 @@ export function construirPromptConstrutor({
   modoProvaPonte = false
 }: OpcoesPromptConstrutor): string {
   const ferramenta = `mcp__${nomeServidorMcp}__pedir_revisao`
+  const ferramentaVerificar = `mcp__${nomeServidorMcp}__verificar_commit`
   const trechoRevisao = modoProvaPonte
     ? [
         `5. Revisão: a ferramenta MCP \`${ferramenta}\` está em modo de prova da ponte (ainda não executa Revisores automáticos nem calcula \`git diff\`). Ao chamá-la, ela apenas confirma a comunicação com o Cockpit.`
       ]
     : [
         `5. Revisão: chame a ferramenta MCP \`${ferramenta}\` informando \`tarefa\`, \`resumo_mudanca\` e, quando aplicável, \`tarefa_critica\` e \`argumentos_construtor\`.`,
-        '   - Não envie o diff na mão: o Cockpit calcula o `git diff` real diretamente do repositório.',
+        '   - Não envie o diff na mão: o Cockpit calcula o `git diff` real diretamente do repositório (índice, alterações locais e arquivos novos).',
         '   - Se houver Bloqueantes, corrija-os, rode os testes de novo e chame `pedir_revisao` para a próxima Rodada.',
         '   - Em caso de Impasse, a ferramenta pode aguardar vários minutos pelo Veredito do humano; não cancele nem contorne essa espera.',
         '   - O Veredito do humano é diretriz incontestável: siga-o integralmente.'
       ]
+
+  const passoCommit = modoProvaPonte
+    ? '6. Commit: só faça commit depois de alcançar Acordo (ou seguir o Veredito do humano).'
+    : `6. Prepare apenas os arquivos desejados antes de cada Rodada. Só faça commit depois de alcançar Acordo e cumprir o Veredito, se houver. Imediatamente antes do commit, chame \`${ferramentaVerificar}\`. Exija resposta OK e use apenas git commit sem caminhos nem -a. Não altere nem prepare arquivos (inclusive docs/vereditos.md) entre a verificação e o commit. Limite conhecido: o Cockpit não intercepta commits feitos fora deste fluxo (ADR 0002).`
 
   return [
     '# Fluxo de trabalho do Cockpit',
@@ -39,7 +44,7 @@ export function construirPromptConstrutor({
     '3. Construção: implemente a mudança respeitando AGENTS.md, GLOSSARY.md e os ADRs.',
     '4. Testes: rode a verificação de tipos e os testes automatizados antes de pedir revisão.',
     ...trechoRevisao,
-    '6. Commit: só faça commit depois de alcançar Acordo (ou seguir o Veredito do humano).',
+    passoCommit,
     '',
     'Se o Revisor falhar ou a revisão não puder ser concluída, pare e peça confirmação explícita do humano antes de prosseguir.'
   ].join('\n')

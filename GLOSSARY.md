@@ -24,6 +24,10 @@ _Evitar_: Auditor, crítico
 Uma tarefa que o humano marcou para ter um segundo Revisor em toda Rodada.
 _Evitar_: Tarefa importante, prioridade alta
 
+**Papéis**:
+A escolha, por projeto, de qual Agente é o Construtor, o Revisor principal e o Revisor secundário (ADR 0005). O Revisor secundário atua em Tarefa crítica e em Impasse.
+_Evitar_: Perfil, configuração de modelos
+
 **Rodada**:
 Um ciclo de proposta do Construtor seguida de crítica do Revisor.
 _Evitar_: Turno, iteração

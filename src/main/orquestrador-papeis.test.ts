@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import type { NomeAgente, RevisorPort } from '../domain/revisor'
+import { criarOrquestradorSessao } from './orquestrador-sessao'
+
+const diff = async () => ({
+  texto: '+linha',
+  vazio: false,
+  incompleto: false,
+  motivosIncompleto: [],
+  arquivos: ['a.ts'],
+  identificacao: 'h1'
+})
+
+function revisor(nome: NomeAgente, chamadas: string[], liberar?: Promise<void>): RevisorPort {
+  return {
+    nome,
+    revisar: async () => {
+      chamadas.push(nome)
+      await liberar
+      return { revisor: nome, semBloqueantes: true, resumo: 'ok', bloqueantes: [], sugestoes: [] }
+    }
+  }
+}
+
+describe('orquestrador-sessao com papéis', () => {
+  it('sempreAmbos chama os dois Revisores mesmo sem tarefa_critica; sem ele só o principal', async () => {
+    for (const sempreAmbos of [false, true]) {
+      const chamadas: string[] = []
+      const sessao = criarOrquestradorSessao({
+        pastaProjeto: 'E:\\x',
+        papeis: { construtor: 'claude', revisorPrincipal: 'codex', revisorSecundario: 'agy', sempreAmbos },
+        revisorPrincipal: revisor('codex', chamadas),
+        revisorSecundario: revisor('agy', chamadas),
+        obterDiff: diff,
+        obterIdentificacao: async () => 'h1'
+      })
+      await sessao.pedirRevisao({ tarefa: 'T', resumo_mudanca: 'R' })
+      expect(chamadas.sort()).toEqual(sempreAmbos ? ['agy', 'codex'] : ['codex'])
+      sessao.encerrar()
+    }
+  })
+
+  it('ocupado() fica verdadeiro enquanto o pedido de revisão não termina', async () => {
+    let liberar!: () => void
+    const trava = new Promise<void>((r) => (liberar = r))
+    const sessao = criarOrquestradorSessao({
+      pastaProjeto: 'E:\\x',
+      revisorPrincipal: revisor('codex', [], trava),
+      revisorSecundario: revisor('agy', []),
+      obterDiff: diff,
+      obterIdentificacao: async () => 'h1'
+    })
+    expect(sessao.ocupado()).toBe(false)
+    const p = sessao.pedirRevisao({ tarefa: 'T', resumo_mudanca: 'R' })
+    expect(sessao.ocupado()).toBe(true)
+    liberar()
+    await p
+    expect(sessao.ocupado()).toBe(false)
+    sessao.encerrar()
+  })
+})

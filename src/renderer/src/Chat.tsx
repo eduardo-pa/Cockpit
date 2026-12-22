@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ItemChat } from '../../shared/chat'
+import { Icone, SimboloAgente } from './Identidade'
 
 type Ferramenta = Extract<ItemChat, { tipo: 'ferramenta' }>
 
@@ -30,7 +31,9 @@ function CartaoFerramenta({ item }: { item: Ferramenta }): React.JSX.Element {
         <span className="cartao-status" aria-label={estado} />
         <span className="cartao-nome">{item.nome}</span>
         <span className="cartao-resumo">{resumoDaEntrada(item.entrada)}</span>
-        <span className="cartao-seta">{aberto ? '▾' : '▸'}</span>
+        <span className="cartao-seta">
+          <Icone nome={aberto ? 'chevronBaixo' : 'chevronDireita'} tamanho={12} />
+        </span>
       </button>
       {aberto && (
         <div className="cartao-corpo">
@@ -58,7 +61,10 @@ function Item({ item }: { item: ItemChat }): React.JSX.Element {
     case 'texto':
       return (
         <div className="msg claude">
-          <Markdown remarkPlugins={[remarkGfm]}>{item.texto}</Markdown>
+          <SimboloAgente agente="claude" tamanho={15} />
+          <div className="md">
+            <Markdown remarkPlugins={[remarkGfm]}>{item.texto}</Markdown>
+          </div>
         </div>
       )
     case 'raciocinio':
@@ -70,7 +76,7 @@ function Item({ item }: { item: ItemChat }): React.JSX.Element {
   }
 }
 
-export function Chat({ itens }: { itens: ItemChat[] }): React.JSX.Element {
+export function Chat({ itens, vazio }: { itens: ItemChat[]; vazio?: React.ReactNode }): React.JSX.Element {
   const rolagem = useRef<HTMLDivElement>(null)
   const grudadoNoFim = useRef(true)
 
@@ -90,7 +96,7 @@ export function Chat({ itens }: { itens: ItemChat[] }): React.JSX.Element {
       }}
     >
       <div className="chat-coluna">
-        {itens.length === 0 && <div className="vazio">Escreva abaixo para começar. O Claude Code roda no terminal da gaveta.</div>}
+        {itens.length === 0 && vazio}
         {itens.map((item) => (
           <Item key={item.id} item={item} />
         ))}

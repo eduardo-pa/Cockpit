@@ -26,18 +26,71 @@ describe('montarPromptRevisao', () => {
     expect(prompt).toContain('Mais simples assim')
     expect(prompt).toContain('diff --git a/a.ts b/a.ts')
     expect(prompt).toContain('NÃO execute comandos de shell')
-    expect(prompt).toContain('Todo o diff real calculado pelo Cockpit está incluído abaixo.')
+    expect(prompt).toContain('Todo o diff real calculado pelo Cockpit está incluído abaixo, dividido em alterações preparadas')
   })
 
-  it('avisa explicitamente quando o diff está truncado', () => {
+  it('avisa explicitamente quando o diff está incompleto', () => {
     const prompt = montarPromptRevisao({
       tarefa: 'T',
       resumoMudanca: 'R',
       diff: '+a',
-      diffTruncado: true
+      diffIncompleto: true,
+      motivosIncompleto: ['1 binário(s) omitido(s): logo.bin']
     })
-    expect(prompt).toContain('TRUNCADO')
+    expect(prompt).toContain('INCOMPLETO')
+    expect(prompt).toContain('logo.bin')
     expect(prompt).not.toContain('Todo o diff real')
+  })
+})
+
+describe('montarPromptRevisao — credenciais (R02)', () => {
+  const valor = 'EXAMPLE_JSON_VALUE'
+  const base = { tarefa: 'T', resumoMudanca: 'R', diff: 'diff --git a/a.ts b/a.ts\n+ok' }
+
+  it('saneia todos os campos de texto e marca a revisão como incompleta', () => {
+    const prompt = montarPromptRevisao({
+      tarefa: `Ajustar settings {"password": "${valor}"}`,
+      resumoMudanca: `senha: ${valor} com espaços`,
+      diff: ['diff --git a/settings.json b/settings.json', '@@ -1 +1 @@', `-  "password": "${valor}"`, `+  "password": "${valor}"`].join(
+        '\n'
+      ),
+      agentsMd: `- password: ${valor}`,
+      vereditosMd: `Authorization: Bearer ${'a1'.repeat(12)}`,
+      argumentosConstrutor: `token = "${valor}"`
+    })
+    expect(prompt).not.toContain(valor)
+    expect(prompt).not.toContain('a1a1a1a1')
+    expect(prompt).toContain('[REDIGIDO]')
+    expect(prompt).toContain('INCOMPLETO')
+    expect(prompt).not.toContain('Todo o diff real')
+    expect(prompt.split('Dados sensíveis omitidos do contexto da revisão')).toHaveLength(2)
+  })
+
+  it('não duplica marcação nem motivo quando o contexto já veio redigido', () => {
+    const motivo = 'Dados sensíveis omitidos do contexto da revisão'
+    const entrada = {
+      ...base,
+      tarefa: 'Ajustar "password": "[REDIGIDO]"',
+      diffIncompleto: true,
+      motivosIncompleto: [motivo]
+    }
+    const prompt = montarPromptRevisao(entrada)
+    expect(prompt).toContain('Ajustar "password": "[REDIGIDO]"')
+    expect(prompt).not.toContain('[REDIGIDO][REDIGIDO]')
+    expect(prompt.split(motivo)).toHaveLength(2)
+    expect(prompt).toContain('INCOMPLETO')
+  })
+
+  it('texto já redigido sem diffIncompleto ainda indica revisão incompleta', () => {
+    const prompt = montarPromptRevisao({ ...base, resumoMudanca: 'chave removida: [REDIGIDO]' })
+    expect(prompt).toContain('INCOMPLETO')
+    expect(prompt).toContain('Dados sensíveis omitidos do contexto da revisão')
+  })
+
+  it('texto limpo continua sem aviso', () => {
+    const prompt = montarPromptRevisao({ ...base, resumoMudanca: 'const token = getToken(sessao)' })
+    expect(prompt).not.toContain('INCOMPLETO')
+    expect(prompt).toContain('const token = getToken(sessao)')
   })
 })
 
@@ -110,6 +163,23 @@ describe('parsearSaidaCodexJsonl', () => {
       ErroRespostaRevisor
     )
     expect(() => parsearSaidaCodexJsonl(JSON.stringify({ type: 'turn.started' }))).toThrow(ErroRespostaRevisor)
+  })
+
+  it('não aprova uma resposta interrompida antes de turn.completed', () => {
+    const item = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'parecer' } })
+    expect(() => parsearSaidaCodexJsonl(item)).toThrow(ErroRespostaRevisor)
+    expect(() => parsearSaidaCodexJsonl([item, '{"type":"turn.completed"}', '{"type":"turn.started"}'].join('\n')))
+      .toThrow(ErroRespostaRevisor)
+  })
+
+  it('rejeita turn.failed mesmo com agent_message anterior', () => {
+    const stdout = [
+      JSON.stringify({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: '{"ok":true}' } }),
+      JSON.stringify({ type: 'turn.failed', error: { message: 'limite de uso atingido' } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } })
+    ].join('\n')
+    expect(() => parsearSaidaCodexJsonl(stdout)).toThrow(/limite de uso atingido/)
+    expect(() => parsearSaidaCodexJsonl(JSON.stringify({ type: 'turn.failed' }))).toThrow(ErroRespostaRevisor)
   })
 })
 

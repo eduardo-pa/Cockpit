@@ -1,0 +1,26 @@
+appId: local.cockpit.app
+productName: Cockpit
+directories:
+  output: dist/Cockpit-Windows
+# As dependências de produção entram automaticamente; do projeto, só `out`.
+files:
+  - out/**/*
+asarUnpack:
+  - node_modules/@lydell/node-pty-win32-x64/**/*
+electronDist: node_modules/electron/dist
+npmRebuild: false
+publish: null
+win:
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  packElevateHelper: false
+  runAfterFinish: false
+  deleteAppDataOnUninstall: false
+  differentialPackage: false
+  language: "1046"
+  installerLanguages: pt_BR
+  artifactName: Cockpit-Setup-${version}.${ext}
+  include: build/installer.nsh

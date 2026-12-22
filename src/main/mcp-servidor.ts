@@ -1,3 +1,4 @@
+import { sanitizarTexto } from '../domain/protecao-credenciais'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -13,6 +14,7 @@ export interface EntradaPedirRevisao {
 
 export interface OpcoesServidorMcp {
   aoPedirRevisao: (entrada: EntradaPedirRevisao) => Promise<string>
+  aoVerificarCommit?: () => Promise<string>
   nomeServidor?: string
   descricaoPedirRevisao?: string
 }
@@ -134,7 +136,7 @@ function validarEntradaRevisao(args: unknown): EntradaPedirRevisao | undefined {
 
 /**
  * Servidor MCP local (Streamable HTTP em `127.0.0.1`) que permite ao Construtor
- * chamar `pedir_revisao`. Sem timeouts HTTP para suportar espera pelo Veredito.
+ * chamar `pedir_revisao`. A espera pelo Veredito começa após a leitura do corpo.
  */
 export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promise<ServidorMcpLocal> {
   const nomeServidor = opcoes.nomeServidor ?? 'cockpit'
@@ -181,20 +183,29 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
     }
 
     if (metodo === 'tools/list') {
+      const tools = [
+        {
+          name: 'pedir_revisao',
+          description:
+            opcoes.descricaoPedirRevisao ??
+            'Envia um pedido de revisão ao Cockpit para a tarefa atual (o diff real é calculado pelo Cockpit quando os Revisores estão ativos).',
+          inputSchema: SCHEMA_PEDIR_REVISAO
+        },
+        ...(opcoes.aoVerificarCommit
+          ? [
+              {
+                name: 'verificar_commit',
+                description:
+                  'Confirma se o índice e as alterações locais continuam idênticos ao conteúdo revisado no último Acordo. Não intercepta commits externos (ADR 0002).',
+                inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+              }
+            ]
+          : [])
+      ]
       responderJson(res, 200, {
         jsonrpc: '2.0',
         id,
-        result: {
-          tools: [
-            {
-              name: 'pedir_revisao',
-              description:
-                opcoes.descricaoPedirRevisao ??
-                'Envia um pedido de revisão ao Cockpit para a tarefa atual (o diff real é calculado pelo Cockpit quando os Revisores estão ativos).',
-              inputSchema: SCHEMA_PEDIR_REVISAO
-            }
-          ]
-        }
+        result: { tools }
       })
       return
     }
@@ -203,6 +214,28 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
       const params = msg['params']
       if (!ehObjeto(params) || typeof params['name'] !== 'string') {
         responderJson(res, 200, erroJsonRpc(id, -32602, 'Parâmetros inválidos para tools/call.'))
+        return
+      }
+      if (params['name'] === 'verificar_commit' && opcoes.aoVerificarCommit) {
+        try {
+          const texto = await opcoes.aoVerificarCommit()
+          if (res.destroyed || res.writableEnded) return
+          responderJson(res, 200, {
+            jsonrpc: '2.0',
+            id,
+            result: { content: [{ type: 'text', text: texto }] }
+          })
+        } catch (erro) {
+          if (res.destroyed || res.writableEnded) return
+          responderJson(res, 200, {
+            jsonrpc: '2.0',
+            id,
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: `Falha ao executar verificar_commit: ${sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto}` }]
+            }
+          })
+        }
         return
       }
       if (params['name'] !== 'pedir_revisao') {
@@ -235,7 +268,7 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
           id,
           result: {
             isError: true,
-            content: [{ type: 'text', text: `Falha ao executar pedir_revisao: ${erro instanceof Error ? erro.message : String(erro)}` }]
+            content: [{ type: 'text', text: `Falha ao executar pedir_revisao: ${sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto}` }]
           }
         })
       }
@@ -246,8 +279,6 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
   }
 
   const servidor = createServer((req, res) => {
-    req.socket.setTimeout(0)
-
     const url = req.url?.split('?')[0]
     if (url !== '/mcp') {
       responderJson(res, 404, { error: 'Não encontrado.' })
@@ -285,13 +316,19 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
       }
 
       await processarMensagem(mensagem, res)
-    })()
+    })().catch(() => {
+      if (!res.destroyed && !res.headersSent) {
+        responderJson(res, 500, erroJsonRpc(null, -32603, 'Falha interna no Cockpit.'), true)
+      }
+    })
   })
 
-  // Chamadas de Veredito humano podem levar vários minutos.
-  servidor.requestTimeout = 0
-  servidor.headersTimeout = 0
-  servidor.keepAliveTimeout = 0
+  // Os limites valem para receber a requisição e reutilizar conexões ociosas.
+  // Após a leitura, o Veredito humano pode levar vários minutos.
+  servidor.headersTimeout = 15_000
+  servidor.requestTimeout = 30_000
+  servidor.keepAliveTimeout = 5_000
+  servidor.timeout = 0
 
   await new Promise<void>((resolve, reject) => {
     servidor.once('error', reject)

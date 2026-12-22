@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Tarefa } from '../../domain/rodadas'
+import { QuadroImpasse } from './QuadroImpasse'
+
+afterEach(() => {
+  cleanup()
+})
+
+const tarefaImpasse = (id: string, titulo = 'Tarefa Impasse'): Tarefa => ({
+  id,
+  titulo,
+  critica: false,
+  estado: 'impasse',
+  rodadas: [
+    {
+      numero: 1,
+      status: 'concluida',
+      resumoMudanca: 'Resumo',
+      arquivosDiff: ['a.ts'],
+      identificacao: 'h1',
+      diffRevisado: '+a',
+      diffIncompleto: false,
+      motivosIncompleto: [],
+      pareceres: [
+        {
+          revisor: 'agy',
+          semBloqueantes: false,
+          resumo: 'Bloqueante',
+          bloqueantes: [{ titulo: 'Bug', detalhe: 'Quebra em null' }],
+          sugestoes: []
+        }
+      ],
+      falhas: [],
+      criadaEm: '2026-12-22T00:00:00Z'
+    }
+  ],
+  criadaEm: '2026-12-22T00:00:00Z',
+  atualizadaEm: '2026-12-22T00:00:00Z'
+})
+
+describe('QuadroImpasse', () => {
+  it('mantém texto em ok=false, permite nova tentativa e limpa ao trocar de Tarefa (B03)', async () => {
+    const user = userEvent.setup()
+    const aoEnviarVeredito = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, motivo: 'Falha ao gravar docs/vereditos.md: EISDIR' })
+      .mockResolvedValueOnce({ ok: true })
+
+    const { rerender } = render(
+      <QuadroImpasse tarefa={tarefaImpasse('t1')} aoVerRevisoes={vi.fn()} aoEnviarVeredito={aoEnviarVeredito} />
+    )
+
+    const campo = screen.getByRole('textbox') as HTMLTextAreaElement
+    await user.type(campo, 'Minha decisão')
+    await user.click(screen.getByRole('button', { name: 'Emitir Veredito' }))
+
+    expect(await screen.findByText(/EISDIR/)).toBeTruthy()
+    expect(campo.value).toBe('Minha decisão')
+    expect((screen.getByRole('button', { name: 'Emitir Veredito' }) as HTMLButtonElement).disabled).toBe(false)
+
+    // Nova tentativa chama novamente.
+    await user.click(screen.getByRole('button', { name: 'Emitir Veredito' }))
+    expect(aoEnviarVeredito).toHaveBeenCalledTimes(2)
+
+    // Trocar Tarefa limpa o rascunho.
+    await user.type(campo, 'Texto antigo')
+    rerender(
+      <QuadroImpasse tarefa={tarefaImpasse('t2', 'Outra')} aoVerRevisoes={vi.fn()} aoEnviarVeredito={aoEnviarVeredito} />
+    )
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('exibe falha com rótulo Cockpit em erro_revisor (B05)', () => {
+    const t: Tarefa = {
+      ...tarefaImpasse('t3', 'Falha contexto'),
+      estado: 'erro_revisor',
+      rodadas: [
+        {
+          ...tarefaImpasse('t3').rodadas[0]!,
+          status: 'falhou',
+          pareceres: [],
+          falhas: [{ revisor: 'cockpit', mensagem: 'Falha ao ler AGENTS.md: EACCES' }]
+        }
+      ]
+    }
+    render(<QuadroImpasse tarefa={t} aoVerRevisoes={vi.fn()} aoEnviarVeredito={vi.fn()} />)
+    expect(screen.getByText(/Cockpit: Falha ao ler AGENTS\.md: EACCES/)).toBeTruthy()
+  })
+})

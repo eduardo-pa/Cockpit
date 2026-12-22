@@ -32,7 +32,12 @@ describe('criarRevisorCodex', () => {
       }
     })
 
-    const revisor = criarRevisorCodex({ modelo: 'gpt-6.1-terra', executar })
+    const revisor = criarRevisorCodex({
+      modelo: 'gpt-teste',
+      validar: async () => {},
+      comandoResolvido: { arquivo: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\codex.js'] },
+      executar
+    })
     const parecer = await revisor.revisar(
       { tarefa: 'T1', resumoMudanca: 'R1', diff: '+const x = 1' },
       { pastaProjeto: 'E:\\GQD' }
@@ -42,7 +47,9 @@ describe('criarRevisorCodex', () => {
     expect(argsUsados).toContain('read-only')
     expect(argsUsados).toContain('--ephemeral')
     expect(argsUsados).toContain('--ignore-user-config')
-    expect(argsUsados).toContain('gpt-6.1-terra')
+    expect(argsUsados).toContain('gpt-teste')
+    expect(argsUsados).toContain('model_provider=openai')
+    expect(argsUsados).toContain('forced_login_method=chatgpt')
     expect(stdinUsado).toContain('+const x = 1')
     expect(existsSync(schemaDuranteChamada)).toBe(false)
     expect(parecer).toEqual({
@@ -57,6 +64,8 @@ describe('criarRevisorCodex', () => {
 
   it('falha quando código de saída não é zero ou resposta é inválida', async () => {
     const falhaExit = criarRevisorCodex({
+      validar: async () => {},
+      comandoResolvido: { arquivo: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\codex.js'] },
       executar: async () => ({ codigo: 1, stdout: '', stderr: 'sem login' })
     })
     await expect(
@@ -64,6 +73,8 @@ describe('criarRevisorCodex', () => {
     ).rejects.toThrow(/código 1/)
 
     const falhaJson = criarRevisorCodex({
+      validar: async () => {},
+      comandoResolvido: { arquivo: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\codex.js'] },
       executar: async () => ({
         codigo: 0,
         stderr: '',
@@ -73,5 +84,32 @@ describe('criarRevisorCodex', () => {
     await expect(
       falhaJson.revisar({ tarefa: 'T', resumoMudanca: 'R', diff: '+a' }, { pastaProjeto: 'E:\\GQD' })
     ).rejects.toThrow(ErroRespostaRevisor)
+  })
+
+  it('mostra o diagnóstico do JSONL, saneado, em vez dos avisos do stderr', async () => {
+    const apiErro = JSON.stringify({ error: { code: 'invalid_json_schema', message: 'Invalid schema: linha' } })
+    const revisar = (stdout: string, stderr: string): Promise<unknown> =>
+      criarRevisorCodex({
+        validar: async () => {},
+        comandoResolvido: { arquivo: 'C:\\Tools\\codex.exe', args: [] },
+        executar: async () => ({ codigo: 1, stdout, stderr })
+      }).revisar({ tarefa: 'T', resumoMudanca: 'R', diff: '+a' }, { pastaProjeto: 'E:\\GQD' })
+
+    const stdout = [
+      JSON.stringify({ type: 'thread.started' }),
+      JSON.stringify({ type: 'turn.failed', error: { message: apiErro } })
+    ].join('\n')
+    await expect(revisar(stdout, 'WARN ruido')).rejects.toThrow(/^Codex encerrou com código 1: Invalid schema: linha$/)
+    await expect(revisar('saída bruta', 'WARN ruido')).rejects.toThrow(/: sem diagnóstico do CLI$/)
+    await expect(revisar('', 'WARN x\nerror: unexpected argument')).rejects.toThrow(/: error: unexpected argument$/)
+  })
+
+  it('não executa a revisão sem login do ChatGPT', async () => {
+    const executar = vi.fn(async () => ({ codigo: 0, stdout: '', stderr: 'Logged in using an API key' }))
+    const revisor = criarRevisorCodex({ comandoResolvido: { arquivo: 'C:\\Tools\\codex.exe', args: [] }, executar })
+    await expect(
+      revisor.revisar({ tarefa: 'T', resumoMudanca: 'R', diff: '+a' }, { pastaProjeto: 'E:\\GQD' })
+    ).rejects.toThrow(/login do ChatGPT/)
+    expect(executar).toHaveBeenCalledTimes(1)
   })
 })

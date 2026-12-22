@@ -140,6 +140,27 @@ describe('iniciarServidorMcpLocal', () => {
     expect(grande.status).toBe(413)
   })
 
+  it('expõe e executa verificar_commit quando configurado', async () => {
+    const aoVerificarCommit = vi.fn(async () => 'OK: conteúdo idêntico.')
+    servidor = await iniciarServidorMcpLocal({ aoPedirRevisao: async () => 'ok', aoVerificarCommit })
+
+    const lista = await postar(servidor.url, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, servidor.token)
+    const corpoLista = (await lista.json()) as { result: { tools: { name: string }[] } }
+    expect(corpoLista.result.tools.map((t) => t.name)).toEqual(['pedir_revisao', 'verificar_commit'])
+
+    const chamada = await postar(
+      servidor.url,
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'verificar_commit', arguments: {} } },
+      servidor.token
+    )
+    expect(await chamada.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 2,
+      result: { content: [{ type: 'text', text: 'OK: conteúdo idêntico.' }] }
+    })
+    expect(aoVerificarCommit).toHaveBeenCalledTimes(1)
+  })
+
   it('devolve erro JSON-RPC em método desconhecido e JSON inválido', async () => {
     servidor = await iniciarServidorMcpLocal({ aoPedirRevisao: async () => 'ok' })
     const metodo = await postar(servidor.url, { jsonrpc: '2.0', id: 5, method: 'nao/existe' }, servidor.token)

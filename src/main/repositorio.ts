@@ -1,21 +1,62 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, win32 } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { RegistroConsumo } from '../domain/consumo'
-import type { NomeAgente } from '../domain/revisor'
+import type { LinhaAgregadaConsumo, RegistroConsumo } from '../domain/consumo'
+import { PAPEIS_PADRAO, validarPapeis, type Papeis } from '../domain/papeis'
+import type { NomeAgente, ParecerRevisor } from '../domain/revisor'
 import type { Tarefa } from '../domain/rodadas'
 
 export interface RepositorioCockpit {
   salvarTarefa(projeto: string, tarefa: Tarefa): void
   listarTarefas(projeto: string): Tarefa[]
+  /** Papéis do projeto; volta ao padrão se não houver registro ou se ele estiver inválido. */
+  lerPapeis(projeto: string): Papeis
+  salvarPapeis(projeto: string, papeis: Papeis): void
   registrarConsumo(registro: RegistroConsumo): void
+  registrarConsumos(registros: RegistroConsumo[]): void
   listarConsumos(desdeIso: string): RegistroConsumo[]
+  /** Sem `ateIso` não há limite superior; sem `projeto`, soma todos os projetos. */
+  agregarConsumo(inicioHojeIso: string, inicioSemanaIso: string, ateIso?: string, projeto?: string): LinhaAgregadaConsumo[]
   fechar(): void
+}
+
+/** O consumo pertence ao parecer recebido, independentemente do desfecho da Rodada. */
+export function registrarConsumoParecer(
+  repo: RepositorioCockpit,
+  projeto: string,
+  tarefaId: string,
+  rodada: number,
+  parecer: ParecerRevisor
+): boolean {
+  if (!parecer.uso) return false
+  repo.registrarConsumo({
+    id: `${parecer.revisor}:${tarefaId}:r${rodada}:${randomUUID()}`,
+    agente: parecer.revisor,
+    projeto,
+    tokensEntrada: parecer.uso.entrada,
+    tokensSaida: parecer.uso.saida,
+    tokensTotal: parecer.uso.total,
+    estimativa: parecer.uso.estimativa,
+    criadoEm: new Date().toISOString()
+  })
+  return true
+}
+
+/** Chave de comparação de pastas no Windows: ignora caixa, tipo de barra e barra final. */
+function chavePasta(caminho: string): string {
+  return win32.normalize(caminho).replace(/\\+$/, '').toLowerCase()
+}
+
+function normalizarIso(valor: string): string {
+  const ms = Date.parse(valor)
+  return Number.isNaN(ms) ? new Date().toISOString() : new Date(ms).toISOString()
 }
 
 /**
  * Persistência local em SQLite usando `node:sqlite` (nativo no Node 24+).
- * Guarda histórico de Tarefas/Rodadas/Vereditos e consumo por Agente.
+ * Guarda histórico de Tarefas/Rodadas/Vereditos e consumo por Agente,
+ * com gravações em transação e agregação diretamente em SQL (S04).
  */
 export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit {
   mkdirSync(dirname(caminhoBanco), { recursive: true })
@@ -41,6 +82,20 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
       criado_em TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_consumos_criado ON consumos(criado_em);
+
+    CREATE TABLE IF NOT EXISTS papeis (
+      projeto TEXT PRIMARY KEY,
+      dados_json TEXT NOT NULL
+    );
+  `)
+
+  // `lower()` do SQLite só cobre ASCII; a comparação fica em JS.
+  db.function('chave_pasta', { deterministic: true }, (caminho) => chavePasta(String(caminho)))
+
+  const stmtLerPapeis = db.prepare('SELECT dados_json FROM papeis WHERE projeto = ?')
+  const stmtSalvarPapeis = db.prepare(`
+    INSERT INTO papeis (projeto, dados_json) VALUES (?, ?)
+    ON CONFLICT(projeto) DO UPDATE SET dados_json = excluded.dados_json
   `)
 
   const stmtSalvarTarefa = db.prepare(`
@@ -76,9 +131,40 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
     ORDER BY criado_em ASC
   `)
 
+  const stmtAgregarConsumo = db.prepare(`
+    SELECT
+      agente,
+      MAX(estimativa) AS estimativa,
+      SUM(CASE WHEN criado_em >= ? THEN tokens_entrada ELSE 0 END) AS hoje_entrada,
+      SUM(CASE WHEN criado_em >= ? THEN tokens_saida ELSE 0 END) AS hoje_saida,
+      SUM(CASE WHEN criado_em >= ? THEN tokens_total ELSE 0 END) AS hoje_total,
+      SUM(CASE WHEN criado_em >= ? THEN 1 ELSE 0 END) AS hoje_chamadas,
+      SUM(tokens_entrada) AS semana_entrada,
+      SUM(tokens_saida) AS semana_saida,
+      SUM(tokens_total) AS semana_total,
+      COUNT(*) AS semana_chamadas
+    FROM consumos
+    WHERE criado_em >= ? AND criado_em <= ?
+      AND (? IS NULL OR chave_pasta(projeto) = ?)
+    GROUP BY agente
+  `)
+
+  const gravarUm = (r: RegistroConsumo): void => {
+    stmtRegistrarConsumo.run(
+      r.id,
+      r.agente,
+      r.projeto,
+      r.tokensEntrada,
+      r.tokensSaida,
+      r.tokensTotal,
+      r.estimativa ? 1 : 0,
+      normalizarIso(r.criadoEm)
+    )
+  }
+
   return {
     salvarTarefa(projeto, tarefa) {
-      stmtSalvarTarefa.run(tarefa.id, projeto, tarefa.atualizadaEm, JSON.stringify(tarefa))
+      stmtSalvarTarefa.run(tarefa.id, projeto, normalizarIso(tarefa.atualizadaEm), JSON.stringify(tarefa))
     },
     listarTarefas(projeto) {
       const linhas = stmtListarTarefas.all(projeto) as { dados_json: string }[]
@@ -92,20 +178,40 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
       }
       return tarefas
     },
+    lerPapeis(projeto) {
+      const linha = stmtLerPapeis.get(projeto) as { dados_json: string } | undefined
+      if (!linha) return PAPEIS_PADRAO
+      try {
+        return validarPapeis(JSON.parse(linha.dados_json)) ?? PAPEIS_PADRAO
+      } catch {
+        return PAPEIS_PADRAO
+      }
+    },
+    salvarPapeis(projeto, papeis) {
+      const validos = validarPapeis(papeis)
+      if (!validos) throw new Error('Papéis inválidos.')
+      stmtSalvarPapeis.run(projeto, JSON.stringify(validos))
+    },
     registrarConsumo(r) {
-      stmtRegistrarConsumo.run(
-        r.id,
-        r.agente,
-        r.projeto,
-        r.tokensEntrada,
-        r.tokensSaida,
-        r.tokensTotal,
-        r.estimativa ? 1 : 0,
-        r.criadoEm
-      )
+      gravarUm(r)
+    },
+    registrarConsumos(registros) {
+      if (registros.length === 0) return
+      db.exec('BEGIN')
+      try {
+        for (const r of registros) gravarUm(r)
+        db.exec('COMMIT')
+      } catch (erro) {
+        try {
+          db.exec('ROLLBACK')
+        } catch {
+          // Ignora erro de rollback.
+        }
+        throw erro
+      }
     },
     listarConsumos(desdeIso) {
-      const linhas = stmtListarConsumos.all(desdeIso) as {
+      const linhas = stmtListarConsumos.all(normalizarIso(desdeIso)) as {
         id: string
         agente: NomeAgente
         projeto: string
@@ -124,6 +230,36 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
         tokensTotal: l.tokens_total,
         estimativa: l.estimativa === 1,
         criadoEm: l.criado_em
+      }))
+    },
+    agregarConsumo(inicioHojeIso, inicioSemanaIso, ateIso, projeto) {
+      const hoje = normalizarIso(inicioHojeIso)
+      const semana = normalizarIso(inicioSemanaIso)
+      const ate = normalizarIso(ateIso ?? '9999-12-31T23:59:59.999Z')
+      const chave = projeto === undefined ? null : chavePasta(projeto)
+      const linhas = stmtAgregarConsumo.all(hoje, hoje, hoje, hoje, semana, ate, chave, chave) as {
+        agente: NomeAgente
+        estimativa: number
+        hoje_entrada: number
+        hoje_saida: number
+        hoje_total: number
+        hoje_chamadas: number
+        semana_entrada: number
+        semana_saida: number
+        semana_total: number
+        semana_chamadas: number
+      }[]
+      return linhas.map((l) => ({
+        agente: l.agente,
+        estimativa: l.estimativa === 1,
+        hojeEntrada: Number(l.hoje_entrada ?? 0),
+        hojeSaida: Number(l.hoje_saida ?? 0),
+        hojeTotal: Number(l.hoje_total ?? 0),
+        hojeChamadas: Number(l.hoje_chamadas ?? 0),
+        semanaEntrada: Number(l.semana_entrada ?? 0),
+        semanaSaida: Number(l.semana_saida ?? 0),
+        semanaTotal: Number(l.semana_total ?? 0),
+        semanaChamadas: Number(l.semana_chamadas ?? 0)
       }))
     },
     fechar() {

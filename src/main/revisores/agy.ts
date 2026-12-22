@@ -1,6 +1,7 @@
-import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, sep } from 'node:path'
+import { ehCaminhoSensivel, sanitizarTexto } from '../../domain/protecao-credenciais'
 import {
   montarPromptRevisao,
   parsearParecerRevisor,
@@ -11,6 +12,8 @@ import {
   type ParecerRevisor,
   type RevisorPort
 } from '../../domain/revisor'
+import { ambienteLimpo, ARGS_AGY_SEM_CREDITOS, modeloAgy, resolverAgente, validarAssinatura } from '../assinaturas'
+import type { ComandoResolvido } from '../resolver-executavel'
 import { executarCli, type OpcoesExecucaoCli, type ResultadoExecucaoCli } from './executar-cli'
 
 /**
@@ -24,12 +27,9 @@ const LIMITE_PROMPT_DIRETO_CHARS = 20_000
 export interface OpcoesAdaptadorAgy {
   modelo?: string
   usarCopiaDescartavel?: boolean
+  comandoResolvido?: ComandoResolvido
   executar?: (opcoes: OpcoesExecucaoCli) => Promise<ResultadoExecucaoCli>
-}
-
-function ehArquivoSensivel(nome: string): boolean {
-  const lower = nome.toLowerCase()
-  return lower === '.env' || lower.startsWith('.env.') || lower.endsWith('.pem') || lower.endsWith('.key')
+  validar?: typeof validarAssinatura
 }
 
 function copiarProjetoDescartavel(origem: string, destino: string): void {
@@ -42,32 +42,36 @@ function copiarProjetoDescartavel(origem: string, destino: string): void {
       if (partes.includes('node_modules') || partes.includes('out') || partes.includes('.git')) {
         return false
       }
-      return !ehArquivoSensivel(basename(caminho))
+      return !ehCaminhoSensivel(basename(caminho))
     }
   })
 }
 
-function localizarExecutavelAgy(): string {
-  if (process.platform === 'win32' && process.env['LOCALAPPDATA']) {
-    const candidato = join(process.env['LOCALAPPDATA'], 'agy', 'bin', 'agy.exe')
-    if (existsSync(candidato)) return candidato
-  }
-  return 'agy'
-}
-
 /**
  * Adaptador do Revisor Antigravity CLI (`agy --mode plan --sandbox`).
- * Quando o prompt passa de 20.000 caracteres, grava-o em arquivo temporário
- * e informa via `--add-dir` para respeitar o limite de linha de comando do Windows.
+ * Resolve caminho absoluto confiável (sem `cmd.exe`) e usa arquivo temporário
+ * quando o prompt ultrapassa 20.000 caracteres.
  */
 export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): RevisorPort {
-  const modelo = opcoesAdaptador.modelo ?? process.env['COCKPIT_AGY_MODEL']
+  const validar = opcoesAdaptador.validar ?? validarAssinatura
   const usarCopiaDescartavel = opcoesAdaptador.usarCopiaDescartavel ?? USAR_COPIA_DESCARTAVEL_PADRAO
   const rodar = opcoesAdaptador.executar ?? executarCli
 
   return {
     nome: 'agy',
     async revisar(entrada: EntradaRevisao, opcoes: OpcoesChamadaRevisor): Promise<ParecerRevisor> {
+      const comando = opcoesAdaptador.comandoResolvido ?? resolverAgente('agy', opcoes.pastaProjeto)
+      const modelo = modeloAgy(opcoesAdaptador.modelo)
+      const env = ambienteLimpo()
+      await validar({
+        agente: 'agy',
+        comando,
+        cwd: opcoes.pastaProjeto,
+        env,
+        executar: rodar,
+        ...(opcoes.sinal ? { sinal: opcoes.sinal } : {})
+      })
+
       const pastaTemp = mkdtempSync(join(tmpdir(), 'cockpit-agy-'))
       const caminhoSchema = join(pastaTemp, 'parecer-schema.json')
       let cwdExecucao = opcoes.pastaProjeto
@@ -79,17 +83,21 @@ export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): Revis
         }
 
         const promptCompleto = montarPromptRevisao(entrada)
-        const args = ['--mode', 'plan', '--sandbox', '--output-format', 'json', '--json-schema', caminhoSchema]
-        if (modelo?.trim()) {
-          args.push('--model', modelo.trim())
-        }
+        const args = [
+          ...comando.args,
+          ...ARGS_AGY_SEM_CREDITOS,
+          '--mode',
+          'plan',
+          '--sandbox',
+          '--output-format',
+          'json',
+          '--json-schema',
+          caminhoSchema,
+          '--model',
+          modelo
+        ]
 
-        const comandoAgy = localizarExecutavelAgy()
-        const exigeArquivoPrompt =
-          promptCompleto.length > LIMITE_PROMPT_DIRETO_CHARS ||
-          (process.platform === 'win32' && !comandoAgy.toLowerCase().endsWith('.exe'))
-
-        if (exigeArquivoPrompt) {
+        if (promptCompleto.length > LIMITE_PROMPT_DIRETO_CHARS) {
           const caminhoPrompt = join(pastaTemp, 'prompt-revisao.md')
           writeFileSync(caminhoPrompt, promptCompleto, 'utf8')
           args.push(
@@ -103,15 +111,16 @@ export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): Revis
         }
 
         const resultado = await rodar({
-          comando: comandoAgy,
+          comando: comando.arquivo,
           args,
           cwd: cwdExecucao,
+          env,
           ...(opcoes.timeoutMs !== undefined ? { timeoutMs: opcoes.timeoutMs } : {}),
           ...(opcoes.sinal ? { sinal: opcoes.sinal } : {})
         })
 
         if (resultado.codigo !== 0) {
-          const detalhe = resultado.stderr.trim() || resultado.stdout.trim() || `código ${resultado.codigo}`
+          const detalhe = sanitizarTexto(resultado.stderr.trim() || resultado.stdout.trim()).texto
           throw new Error(`AGY encerrou com código ${resultado.codigo}: ${detalhe.slice(0, 500)}`)
         }
 

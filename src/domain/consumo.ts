@@ -28,6 +28,9 @@ export interface ResumoAgenteConsumo {
 export interface ResumoConsumo {
   porAgente: ResumoAgenteConsumo[]
   atualizadoEm: string
+  /** Projeto da sessão ativa; `porAgente` continua somando todos os projetos. */
+  projeto?: string
+  porAgenteProjeto?: ResumoAgenteConsumo[]
 }
 
 const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -95,9 +98,72 @@ export function extrairConsumoClaude(linhas: string[], projeto: string, agoraIso
   return [...porMensagem.values()]
 }
 
+export interface LinhaAgregadaConsumo {
+  agente: NomeAgente
+  estimativa: boolean
+  hojeEntrada: number
+  hojeSaida: number
+  hojeTotal: number
+  hojeChamadas: number
+  semanaEntrada: number
+  semanaSaida: number
+  semanaTotal: number
+  semanaChamadas: number
+}
+
+/**
+ * Monta o `ResumoConsumo` a partir de linhas já agregadas em SQL (S04),
+ * garantindo presença dos 3 Agentes e marcando o Claude como estimativa.
+ */
+export function montarResumoConsumo(
+  linhas: LinhaAgregadaConsumo[],
+  agora = new Date(),
+  doProjeto?: { projeto: string; linhas: LinhaAgregadaConsumo[] }
+): ResumoConsumo {
+  const agentes: NomeAgente[] = ['claude', 'agy', 'codex']
+  const mapa = new Map<NomeAgente, ResumoAgenteConsumo>(
+    agentes.map((agente) => [
+      agente,
+      {
+        agente,
+        estimativa: agente === 'claude',
+        hoje: zero(),
+        semana: zero()
+      }
+    ])
+  )
+
+  for (const l of linhas) {
+    const alvo = mapa.get(l.agente)
+    if (!alvo) continue
+    if (l.estimativa) alvo.estimativa = true
+    alvo.hoje.entrada += l.hojeEntrada
+    alvo.hoje.saida += l.hojeSaida
+    alvo.hoje.total += l.hojeTotal
+    alvo.hoje.chamadas += l.hojeChamadas
+    alvo.semana.entrada += l.semanaEntrada
+    alvo.semana.saida += l.semanaSaida
+    alvo.semana.total += l.semanaTotal
+    alvo.semana.chamadas += l.semanaChamadas
+  }
+
+  return {
+    porAgente: agentes.map((a) => mapa.get(a)!),
+    atualizadoEm: agora.toISOString(),
+    ...(doProjeto
+      ? { projeto: doProjeto.projeto, porAgenteProjeto: montarResumoConsumo(doProjeto.linhas, agora).porAgente }
+      : {})
+  }
+}
+
 /** Data local do início da janela de 7 dias (hoje inclusive), resistente a horário de verão. */
 export function inicioJanelaSeteDias(agora = new Date()): Date {
   return new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - 6)
+}
+
+/** Data local do início do dia atual. */
+export function inicioDiaHoje(agora = new Date()): Date {
+  return new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())
 }
 
 /**
@@ -123,7 +189,7 @@ export function resumirConsumo(registros: RegistroConsumo[], agora = new Date())
 
   for (const r of registros) {
     const ms = Date.parse(r.criadoEm)
-    if (Number.isNaN(ms) || ms < inicioSemana) continue
+    if (Number.isNaN(ms) || ms < inicioSemana || ms > agora.getTime()) continue
     const alvo = mapa.get(r.agente)
     if (!alvo) continue
     if (r.estimativa) alvo.estimativa = true

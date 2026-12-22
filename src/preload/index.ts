@@ -10,6 +10,7 @@ function ouvir<T extends unknown[]>(canal: string, cb: (...dados: T) => void): (
 contextBridge.exposeInMainWorld('cockpit', {
   terminal: {
     pronto: (cols: number, rows: number) => ipcRenderer.send('terminal:pronto', cols, rows),
+    reiniciar: (cols: number, rows: number) => ipcRenderer.invoke('terminal:reiniciar', cols, rows),
     digitar: (dados: string) => ipcRenderer.send('terminal:digitar', dados),
     redimensionar: (cols: number, rows: number) => ipcRenderer.send('terminal:redimensionar', cols, rows),
     aoReceber: (cb: (dados: string) => void) => ouvir('terminal:dados', cb),
@@ -21,8 +22,11 @@ contextBridge.exposeInMainWorld('cockpit', {
   chat: {
     pronto: () => ipcRenderer.send('chat:pronto'),
     enviar: (texto: string) => ipcRenderer.invoke('chat:enviar', texto),
+    escolherSessao: (id: string) => ipcRenderer.invoke('chat:escolher-sessao', id),
     aoReiniciar: (cb: () => void) => ouvir('chat:reiniciar', cb),
-    aoReceberLinhas: (cb: (linhas: string[]) => void) => ouvir('chat:linhas', cb)
+    aoReceberLinhas: (cb: (linhas: string[]) => void) => ouvir('chat:linhas', cb),
+    aoSessaoAmbigua: (cb: (candidatos: unknown) => void) => ouvir('chat:sessao-ambigua', cb),
+    aoTrocaExpirada: (cb: () => void) => ouvir('chat:troca-expirada', cb)
   },
   projeto: {
     info: () => ipcRenderer.invoke('projeto:info'),
@@ -37,7 +41,13 @@ contextBridge.exposeInMainWorld('cockpit', {
     historico: () => ipcRenderer.invoke('revisao:historico'),
     aoChamar: (cb: (evento: { tarefa: string; emAndamento: boolean }) => void) => ouvir('revisao:chamada', cb),
     aoAtualizar: (cb: (tarefa: unknown) => void) => ouvir('revisao:atualizada', cb),
-    enviarVeredito: (tarefaId: string, decisao: string) => ipcRenderer.invoke('revisao:veredito', tarefaId, decisao)
+    enviarVeredito: (tarefaId: string, decisao: string) => ipcRenderer.invoke('revisao:veredito', tarefaId, decisao),
+    verificarCommit: (tarefaId: string) => ipcRenderer.invoke('revisao:verificar-commit', tarefaId),
+    manual: (titulo: string, resumo: string) => ipcRenderer.invoke('revisao:manual', titulo, resumo)
+  },
+  papeis: {
+    obter: () => ipcRenderer.invoke('papeis:obter'),
+    salvar: (papeis: unknown, confirmarReinicio: boolean) => ipcRenderer.invoke('papeis:salvar', papeis, confirmarReinicio)
   },
   consumo: {
     resumo: () => ipcRenderer.invoke('consumo:resumo'),

@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  extrairErroCodex,
+  mensagemErroCodex,
   montarPromptRevisao,
   parsearParecerRevisor,
   parsearSaidaCodexJsonl,
@@ -11,29 +13,38 @@ import {
   type ParecerRevisor,
   type RevisorPort
 } from '../../domain/revisor'
+import { ambienteLimpo, ARGS_CODEX_ASSINATURA, resolverAgente, validarAssinatura } from '../assinaturas'
+import type { ComandoResolvido } from '../resolver-executavel'
 import { executarCli, type OpcoesExecucaoCli, type ResultadoExecucaoCli } from './executar-cli'
 
 export interface OpcoesAdaptadorCodex {
   modelo?: string
   esforco?: 'low' | 'medium' | 'high'
+  comandoResolvido?: ComandoResolvido
   executar?: (opcoes: OpcoesExecucaoCli) => Promise<ResultadoExecucaoCli>
+  validar?: typeof validarAssinatura
 }
-
-export const MODELO_CODEX_PADRAO = 'gpt-6.1-terra'
 
 /**
  * Adaptador do Revisor Codex CLI (`codex exec --sandbox read-only`).
- * Envia o prompt (com o diff real calculado pelo Cockpit) via stdin e
- * remove o arquivo temporário do JSON Schema ao finalizar.
+ * Resolve o executável absoluto (ou shim npm → `node.exe + codex.js`) sem `cmd.exe`,
+ * envia o prompt via stdin e remove o arquivo temporário do JSON Schema ao finalizar.
+ * Sem modelo explícito, vale o padrão do próprio CLI.
  */
 export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): RevisorPort {
-  const modelo = opcoesAdaptador.modelo ?? process.env['COCKPIT_CODEX_MODEL'] ?? MODELO_CODEX_PADRAO
+  const modelo = (opcoesAdaptador.modelo ?? process.env['COCKPIT_CODEX_MODEL'])?.trim()
   const esforco = opcoesAdaptador.esforco ?? 'medium'
   const rodar = opcoesAdaptador.executar ?? executarCli
+  const validar = opcoesAdaptador.validar ?? validarAssinatura
 
   return {
     nome: 'codex',
     async revisar(entrada: EntradaRevisao, opcoes: OpcoesChamadaRevisor): Promise<ParecerRevisor> {
+      const comando = opcoesAdaptador.comandoResolvido ?? resolverAgente('codex', opcoes.pastaProjeto)
+      const env = ambienteLimpo()
+      const sinal = opcoes.sinal ? { sinal: opcoes.sinal } : {}
+      await validar({ agente: 'codex', comando, cwd: opcoes.pastaProjeto, env, executar: rodar, ...sinal })
+
       const pastaTemp = mkdtempSync(join(tmpdir(), 'cockpit-codex-'))
       const caminhoSchema = join(pastaTemp, 'parecer-schema.json')
       try {
@@ -41,15 +52,16 @@ export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): R
         const prompt = montarPromptRevisao(entrada)
 
         const resultado = await rodar({
-          comando: 'codex',
+          comando: comando.arquivo,
           args: [
+            ...comando.args,
             'exec',
             '--sandbox',
             'read-only',
             '--ephemeral',
             '--ignore-user-config',
-            '-m',
-            modelo,
+            ...(modelo ? ['-m', modelo] : []),
+            ...ARGS_CODEX_ASSINATURA,
             '-c',
             `model_reasoning_effort=${esforco}`,
             '--output-schema',
@@ -60,14 +72,19 @@ export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): R
             '-'
           ],
           cwd: opcoes.pastaProjeto,
+          env,
           stdin: prompt,
           ...(opcoes.timeoutMs !== undefined ? { timeoutMs: opcoes.timeoutMs } : {}),
-          ...(opcoes.sinal ? { sinal: opcoes.sinal } : {})
+          ...sinal
         })
 
         if (resultado.codigo !== 0) {
-          const detalhe = resultado.stderr.trim() || resultado.stdout.trim() || `código ${resultado.codigo}`
-          throw new Error(`Codex encerrou com código ${resultado.codigo}: ${detalhe.slice(0, 500)}`)
+          // O diagnóstico real vem no JSONL; o stderr traz avisos (WARN) que o esconderiam.
+          const detalhe =
+            extrairErroCodex(resultado.stdout) ??
+            mensagemErroCodex(resultado.stderr.split(/\r?\n/).find((l) => /^error\b/i.test(l))) ??
+            'sem diagnóstico do CLI'
+          throw new Error(`Codex encerrou com código ${resultado.codigo}: ${detalhe}`)
         }
 
         const { texto, uso } = parsearSaidaCodexJsonl(resultado.stdout)

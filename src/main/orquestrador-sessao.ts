@@ -1,32 +1,53 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { sanitizarTexto } from '../domain/protecao-credenciais'
+import { randomUUID } from 'node:crypto'
+import { lstatSync, unlinkSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ParecerRevisor, RevisorPort } from '../domain/revisor'
+import { PAPEIS_PADRAO, type Papeis } from '../domain/papeis'
+import type { NomeAgente, ParecerRevisor, RevisorPort } from '../domain/revisor'
 import { OrquestradorRodadas, type DiffCalculado, type Tarefa, type Veredito } from '../domain/rodadas'
 import { acrescentarVeredito } from '../domain/vereditos'
+import { lerArquivoProjeto } from './arquivos-projeto'
 import type { EntradaPedirRevisao } from './mcp-servidor'
 import { criarRevisorAgy } from './revisores/agy'
+import { criarRevisorClaude } from './revisores/claude'
 import { criarRevisorCodex } from './revisores/codex'
-import { obterDiffProjeto } from './revisores/git-diff'
+import { obterDiffProjeto, obterIdentificacaoProjeto } from './revisores/git-diff'
 
 export interface OpcoesOrquestradorSessao {
   pastaProjeto: string
+  /** Papéis do projeto (ADR 0005); os Revisores explícitos abaixo têm precedência (testes). */
+  papeis?: Papeis
   revisorPrincipal?: RevisorPort
   revisorSecundario?: RevisorPort
-  obterDiff?: () => Promise<DiffCalculado>
+  obterDiff?: (sinal?: AbortSignal) => Promise<DiffCalculado>
+  obterIdentificacao?: (sinal?: AbortSignal) => Promise<string>
+  limiteRodadas?: number
   aoAtualizar?: (tarefa: Tarefa) => void
   aoRegistrarParecer?: (tarefa: Tarefa, rodada: number, parecer: ParecerRevisor) => void
 }
 
 export interface OrquestradorSessao {
   pedirRevisao(entrada: EntradaPedirRevisao): Promise<string>
+  verificarCommit(tarefaId?: string): Promise<string>
   obterTarefaAtiva(): Tarefa | undefined
-  responderVeredito(tarefaId: string, decisao: string): { ok: boolean; motivo?: string }
+  responderVeredito(tarefaId: string, decisao: string): Promise<{ ok: boolean; motivo?: string }>
+  /** Há pedido de revisão em andamento (inclui Impasse aguardando Veredito). */
+  ocupado(): boolean
   encerrar(): void
 }
 
-function lerOpcional(caminho: string): string | undefined {
+function criarRevisor(nome: NomeAgente): RevisorPort {
+  if (nome === 'claude') return criarRevisorClaude()
+  return nome === 'agy' ? criarRevisorAgy() : criarRevisorCodex()
+}
+
+const LIMITE_GARANTIA_COMMIT = 'O Cockpit não intercepta commits feitos fora deste fluxo (ADR 0002).'
+
+function lerOpcional(pastaProjeto: string, relativo: string): string | undefined {
   try {
-    return readFileSync(caminho, 'utf8')
+    const arquivo = lerArquivoProjeto(pastaProjeto, relativo)
+    if (arquivo.truncado || arquivo.binario) throw new Error('Arquivo de contexto grande demais ou binário.')
+    return arquivo.conteudo
   } catch (erro) {
     const codigo = (erro as NodeJS.ErrnoException).code
     if (codigo === 'ENOENT') return undefined
@@ -34,68 +55,162 @@ function lerOpcional(caminho: string): string | undefined {
   }
 }
 
+type Registro = { registroEsperado: string; registroAnterior: string }
+
+function gravarVereditoAtomico(pastaProjeto: string, tarefa: Tarefa, veredito: Veredito): Registro {
+  const dirDocs = join(pastaProjeto, 'docs')
+  mkdirSync(dirDocs, { recursive: true })
+  if (!lstatSync(dirDocs).isDirectory()) throw new Error('Pasta docs inválida.')
+  const caminho = join(dirDocs, 'vereditos.md')
+  const tmp = join(dirDocs, `vereditos.md.${randomUUID()}.tmp`)
+  const atual = lerOpcional(pastaProjeto, 'docs/vereditos.md') ?? ''
+  const idVeredito = `${tarefa.id}:r${tarefa.rodadas.length}`
+  const novo = acrescentarVeredito(atual, {
+    tarefa: tarefa.titulo,
+    rodadas: tarefa.rodadas.length,
+    critica: tarefa.critica,
+    decisao: veredito.decisao,
+    criadoEm: veredito.emitidoEm,
+    idVeredito
+  })
+  writeFileSync(tmp, novo, { encoding: 'utf8', flag: 'wx' })
+  try {
+    renameSync(tmp, caminho)
+  } catch (erro) {
+    unlinkSync(tmp)
+    throw erro
+  }
+  return { registroEsperado: novo, registroAnterior: atual }
+}
+
+function codigoErro(erro: unknown): string {
+  const code = (erro as NodeJS.ErrnoException | undefined)?.code
+  if (typeof code === 'string' && code) return code
+  return erro instanceof Error ? erro.message : String(erro)
+}
+
 /**
  * Conecta o `OrquestradorRodadas` aos arquivos reais do projeto (`AGENTS.md`,
- * `docs/vereditos.md`, `git diff`) e à resolução de Veredito via Cockpit.
+ * `docs/vereditos.md`, `git diff`) e à resolução atômica de Veredito via Cockpit.
  */
 export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): OrquestradorSessao {
+  const controlador = new AbortController()
+  const papeis = opcoes.papeis ?? PAPEIS_PADRAO
+  let pedidosEmCurso = 0
+  let gravandoVeredito = false
   let esperaVeredito:
-    | { tarefaId: string; resolver: (v: Veredito) => void; rejeitar: (e: Error) => void }
+    | { tarefa: Tarefa; resolver: (v: Veredito & Registro) => void; rejeitar: (e: Error) => void }
     | undefined
 
+  const obterDiff = opcoes.obterDiff ?? ((sinal?: AbortSignal) => obterDiffProjeto(opcoes.pastaProjeto, sinal))
+  const obterIdentificacao =
+    opcoes.obterIdentificacao ?? ((sinal?: AbortSignal) => obterIdentificacaoProjeto(opcoes.pastaProjeto, sinal))
+
   const orquestrador = new OrquestradorRodadas({
-    revisorPrincipal: opcoes.revisorPrincipal ?? criarRevisorAgy(),
-    revisorSecundario: opcoes.revisorSecundario ?? criarRevisorCodex(),
+    revisorPrincipal: opcoes.revisorPrincipal ?? criarRevisor(papeis.revisorPrincipal),
+    revisorSecundario: opcoes.revisorSecundario ?? criarRevisor(papeis.revisorSecundario),
     pastaProjeto: opcoes.pastaProjeto,
-    obterDiff: opcoes.obterDiff ?? (() => obterDiffProjeto(opcoes.pastaProjeto)),
-    lerAgentsMd: async () => lerOpcional(join(opcoes.pastaProjeto, 'AGENTS.md')),
-    lerVereditosMd: async () => lerOpcional(join(opcoes.pastaProjeto, 'docs', 'vereditos.md')),
-    gravarVeredito: async (tarefa, veredito) => {
-      const dirDocs = join(opcoes.pastaProjeto, 'docs')
-      mkdirSync(dirDocs, { recursive: true })
-      const caminho = join(dirDocs, 'vereditos.md')
-      const atual = lerOpcional(caminho) ?? ''
-      const novo = acrescentarVeredito(atual, {
-        tarefa: tarefa.titulo,
-        rodadas: tarefa.rodadas.length,
-        critica: tarefa.critica,
-        decisao: veredito.decisao,
-        criadoEm: veredito.emitidoEm
-      })
-      writeFileSync(caminho, novo, 'utf8')
-    },
+    sinal: controlador.signal,
+    ...(opcoes.limiteRodadas !== undefined ? { limiteRodadas: opcoes.limiteRodadas } : {}),
+    obterDiff: () => obterDiff(controlador.signal),
+    obterIdentificacao: () => obterIdentificacao(controlador.signal),
+    lerAgentsMd: async () => lerOpcional(opcoes.pastaProjeto, 'AGENTS.md'),
+    lerVereditosMd: async () => lerOpcional(opcoes.pastaProjeto, 'docs/vereditos.md'),
     aguardarVeredito: (tarefa) =>
-      new Promise<Veredito>((resolve, reject) => {
-        esperaVeredito = { tarefaId: tarefa.id, resolver: resolve, rejeitar: reject }
+      new Promise<Veredito & Registro>((resolve, reject) => {
+        if (controlador.signal.aborted) {
+          reject(new Error('Sessão encerrada antes do Veredito.'))
+          return
+        }
+        esperaVeredito = { tarefa, resolver: resolve, rejeitar: reject }
       }),
-    aoAtualizar: (tarefa) => opcoes.aoAtualizar?.(tarefa),
-    aoRegistrarParecer: (tarefa, rodada, parecer) => opcoes.aoRegistrarParecer?.(tarefa, rodada, parecer)
+    aoAtualizar: (tarefa) => {
+      if (esperaVeredito?.tarefa.id === tarefa.id && tarefa.estado !== 'impasse') {
+        const espera = esperaVeredito
+        esperaVeredito = undefined
+        espera.rejeitar(new Error('Impasse encerrado antes do Veredito.'))
+      }
+      if (!controlador.signal.aborted) opcoes.aoAtualizar?.(tarefa)
+    },
+    aoRegistrarParecer: (tarefa, rodada, parecer) => {
+      if (!controlador.signal.aborted) opcoes.aoRegistrarParecer?.(tarefa, rodada, parecer)
+    }
   })
 
   return {
     async pedirRevisao(entrada) {
-      const res = await orquestrador.pedirRevisao({
-        tarefa: entrada.tarefa,
-        resumoMudanca: entrada.resumo_mudanca,
-        ...(entrada.tarefa_critica !== undefined ? { tarefaCritica: entrada.tarefa_critica } : {}),
-        ...(entrada.argumentos_construtor !== undefined ? { argumentosConstrutor: entrada.argumentos_construtor } : {})
-      })
-      return res.textoConstrutor
+      const critica = papeis.sempreAmbos ? true : entrada.tarefa_critica
+      pedidosEmCurso++
+      try {
+        const res = await orquestrador.pedirRevisao({
+          tarefa: entrada.tarefa,
+          resumoMudanca: entrada.resumo_mudanca,
+          ...(critica !== undefined ? { tarefaCritica: critica } : {}),
+          ...(entrada.argumentos_construtor !== undefined ? { argumentosConstrutor: entrada.argumentos_construtor } : {})
+        })
+        return res.textoConstrutor
+      } finally {
+        pedidosEmCurso--
+      }
+    },
+    ocupado: () => pedidosEmCurso > 0,
+    async verificarCommit(tarefaId) {
+      const tarefa = orquestrador.obterTarefaAtiva()
+      if (!tarefa || (tarefaId !== undefined && tarefaId !== tarefa.id) || tarefa.estado !== 'acordo' || !tarefa.identificacaoAcordo) {
+        return `Sem Acordo vigente. ${LIMITE_GARANTIA_COMMIT}`
+      }
+      const captura = await obterDiff(controlador.signal)
+      const ativa = orquestrador.obterTarefaAtiva()
+      if (controlador.signal.aborted || ativa?.id !== tarefa.id || ativa.estado !== 'acordo' ||
+          ativa.identificacaoAcordo !== tarefa.identificacaoAcordo) {
+        return `Sem Acordo vigente. ${LIMITE_GARANTIA_COMMIT}`
+      }
+      if (captura.impedimentoCommit || captura.incompleto || captura.vazio) {
+        return `DIVERGENTE: ${captura.impedimentoCommit ?? 'Revisão incompleta ou vazia.'} ${LIMITE_GARANTIA_COMMIT}`
+      }
+      const ultimaRodada = tarefa.rodadas.at(-1)?.numero ?? tarefa.rodadas.length
+      if (captura.identificacao === tarefa.identificacaoAcordo) {
+        return `OK: índice e alterações locais conferem com o Acordo da Rodada ${ultimaRodada}. ${LIMITE_GARANTIA_COMMIT}`
+      }
+      return `DIVERGENTE: houve mudança após o Acordo; chame pedir_revisao antes do commit. ${LIMITE_GARANTIA_COMMIT}`
     },
     obterTarefaAtiva: () => orquestrador.obterTarefaAtiva(),
-    responderVeredito(tarefaId, decisao) {
-      if (!esperaVeredito || esperaVeredito.tarefaId !== tarefaId) {
+    async responderVeredito(tarefaId, decisao) {
+      if (!esperaVeredito || esperaVeredito.tarefa.id !== tarefaId) {
         return { ok: false, motivo: 'Não há Impasse pendente para esta tarefa.' }
       }
-      if (!decisao.trim()) {
+      const texto = decisao.trim()
+      if (!texto) {
         return { ok: false, motivo: 'Informe a decisão do Veredito.' }
       }
-      const atual = esperaVeredito
+      if (sanitizarTexto(texto).redigido) {
+        return { ok: false, motivo: 'Remova dados sensíveis do Veredito antes de enviar.' }
+      }
+      if (gravandoVeredito) {
+        return { ok: false, motivo: 'Gravação em andamento.' }
+      }
+
+      gravandoVeredito = true
+      const alvo = esperaVeredito
+      const veredito: Veredito = { decisao: texto, emitidoEm: new Date().toISOString() }
+      let registro: Registro
+      try {
+        registro = gravarVereditoAtomico(opcoes.pastaProjeto, alvo.tarefa, veredito)
+      } catch (erro) {
+        return { ok: false, motivo: `Falha ao gravar docs/vereditos.md: ${sanitizarTexto(codigoErro(erro)).texto}` }
+      } finally {
+        gravandoVeredito = false
+      }
+
+      if (esperaVeredito !== alvo) {
+        return { ok: false, motivo: 'A sessão foi encerrada durante a gravação do Veredito.' }
+      }
       esperaVeredito = undefined
-      atual.resolver({ decisao: decisao.trim(), emitidoEm: new Date().toISOString() })
+      alvo.resolver({ ...veredito, ...registro })
       return { ok: true }
     },
     encerrar() {
+      controlador.abort()
       if (esperaVeredito) {
         const atual = esperaVeredito
         esperaVeredito = undefined

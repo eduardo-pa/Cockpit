@@ -27,12 +27,18 @@ describe('criarRevisorAgy', () => {
       }
     })
 
-    const revisor = criarRevisorAgy({ modelo: 'gemini-4-neon-high', executar })
+    const revisor = criarRevisorAgy({
+      modelo: 'gemini-4-neon-high',
+      validar: async () => {},
+      comandoResolvido: { arquivo: 'C:\\Tools\\agy.exe', args: [] },
+      executar
+    })
     const parecer = await revisor.revisar(
       { tarefa: 'T1', resumoMudanca: 'R1', diff: '+const a = 1' },
       { pastaProjeto: 'E:\\GQD' }
     )
 
+    expect(capturado?.args.slice(0, 2)).toEqual(['--settings', '{"useG1Credits":false}'])
     expect(capturado?.args).toContain('--mode')
     expect(capturado?.args).toContain('plan')
     expect(capturado?.args).toContain('--sandbox')
@@ -66,7 +72,11 @@ describe('criarRevisorAgy', () => {
       }
     })
 
-    const revisor = criarRevisorAgy({ executar })
+    const revisor = criarRevisorAgy({
+      validar: async () => {},
+      comandoResolvido: { arquivo: 'C:\\Tools\\agy.exe', args: [] },
+      executar
+    })
     await revisor.revisar(
       { tarefa: 'Diff grande', resumoMudanca: 'R', diff: 'a'.repeat(25_000) },
       { pastaProjeto: 'E:\\GQD' }
@@ -92,6 +102,8 @@ describe('criarRevisorAgy', () => {
       let cwdUsado = ''
       const revisor = criarRevisorAgy({
         usarCopiaDescartavel: true,
+        validar: async () => {},
+        comandoResolvido: { arquivo: 'C:\\Tools\\agy.exe', args: [] },
         executar: async (opcoes) => {
           cwdUsado = opcoes.cwd
           expect(cwdUsado).not.toBe(origem)

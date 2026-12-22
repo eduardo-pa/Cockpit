@@ -1,23 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ResumoConsumo } from '../../domain/consumo'
+import type { Papeis } from '../../domain/papeis'
 import type { Tarefa } from '../../domain/rodadas'
 import type { EntradaPasta } from '../../main/arquivos-projeto'
+import type { NomeAgente } from '../../domain/revisor'
+import { Icone, SimboloAgente } from './Identidade'
+import { Limites, type EscopoConsumo } from './Limites'
 
 type AbaLateral = 'arquivos' | 'historico' | 'limites'
 
 interface Props {
+  /** Escondida em vez de desmontada, para a árvore continuar expandida. */
+  oculta?: boolean
   pastaProjeto: string
   ehGit: boolean
   historico: Tarefa[]
+  tarefaAtivaId?: string
   tarefaSelecionadaId?: string
-  consumo?: ResumoConsumo
-  aoAbrirPasta: () => void
+  arquivoSelecionado?: string
+  papeis?: Papeis
+  aoAbrirPapeis: () => void
   aoInicializarGit: () => void
   aoSelecionarArquivo: (caminho: string) => void
   aoSelecionarTarefa: (tarefa: Tarefa) => void
 }
 
-const ROTULO_ESTADO: Record<Tarefa['estado'], string> = {
+export const ROTULO_ESTADO: Record<Tarefa['estado'], string> = {
   em_andamento: 'Em andamento',
   em_revisao: 'Em revisão',
   acordo: 'Acordo',
@@ -25,21 +32,25 @@ const ROTULO_ESTADO: Record<Tarefa['estado'], string> = {
   erro_revisor: 'Atenção'
 }
 
-const ROTULO_AGENTE: Record<'claude' | 'agy' | 'codex', string> = {
-  claude: 'Claude',
-  agy: 'Antigravity',
-  codex: 'Codex'
-}
+const NOME_CURTO: Record<NomeAgente, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini' }
 
-const formatarNumero = (n: number): string => n.toLocaleString('pt-BR')
+const ABAS = [
+  { id: 'arquivos', rotulo: 'Arquivos', icone: 'arquivo' },
+  { id: 'historico', rotulo: 'Histórico', icone: 'historico' },
+  { id: 'limites', rotulo: 'Limites', icone: 'limites' }
+] as const
+
+const EXTENSAO_CODIGO = /\.(tsx?|jsx?|mjs|cjs|css|html|json|ya?ml|py|rs|go|java|cs|sh|ps1)$/i
 
 function NoPasta({
   entrada,
   nivel,
+  selecionado,
   aoSelecionarArquivo
 }: {
   entrada: EntradaPasta
   nivel: number
+  selecionado?: string
   aoSelecionarArquivo: (caminho: string) => void
 }): React.JSX.Element {
   const [aberta, setAberta] = useState(false)
@@ -63,42 +74,62 @@ function NoPasta({
     }
   }
 
+  const ativo = !entrada.diretorio && entrada.caminho === selecionado
+
   return (
     <div>
       <button
-        className={`arvore-item ${entrada.diretorio ? 'pasta' : 'arquivo'}`}
-        style={{ paddingLeft: `${10 + nivel * 14}px` }}
+        className={`arvore-item ${entrada.diretorio ? 'pasta' : 'arquivo'} ${ativo ? 'ativa' : ''}`}
+        style={{ paddingLeft: `${8 + nivel * 12}px` }}
         onClick={() => void alternar()}
         title={entrada.caminho}
+        aria-expanded={entrada.diretorio ? aberta : undefined}
+        aria-current={ativo ? 'true' : undefined}
       >
-        <span className="arvore-icone">{entrada.diretorio ? (aberta ? '▾' : '▸') : '·'}</span>
+        <span className="arvore-seta">
+          {entrada.diretorio && <Icone nome={aberta ? 'chevronBaixo' : 'chevronDireita'} tamanho={11} />}
+        </span>
+        <Icone
+          nome={entrada.diretorio ? (aberta ? 'pastaAberta' : 'pasta') : EXTENSAO_CODIGO.test(entrada.nome) ? 'codigo' : 'arquivo'}
+          tamanho={13}
+        />
         <span className="arvore-nome">{entrada.nome}</span>
       </button>
       {erro && (
-        <div className="lateral-erro" style={{ paddingLeft: `${22 + nivel * 14}px` }}>
+        <div className="lateral-erro" style={{ paddingLeft: `${22 + nivel * 12}px` }}>
           {erro}
         </div>
       )}
       {aberta &&
         filhos?.map((f) => (
-          <NoPasta key={f.caminho} entrada={f} nivel={nivel + 1} aoSelecionarArquivo={aoSelecionarArquivo} />
+          <NoPasta
+            key={f.caminho}
+            entrada={f}
+            nivel={nivel + 1}
+            selecionado={selecionado}
+            aoSelecionarArquivo={aoSelecionarArquivo}
+          />
         ))}
     </div>
   )
 }
 
 export function BarraLateral({
+  oculta,
   pastaProjeto,
   ehGit,
   historico,
+  tarefaAtivaId,
   tarefaSelecionadaId,
-  consumo,
-  aoAbrirPasta,
+  arquivoSelecionado,
+  papeis,
+  aoAbrirPapeis,
   aoInicializarGit,
   aoSelecionarArquivo,
   aoSelecionarTarefa
 }: Props): React.JSX.Element {
   const [aba, setAba] = useState<AbaLateral>('arquivos')
+  const [escopo, setEscopo] = useState<EscopoConsumo>('projeto')
   const [raiz, setRaiz] = useState<EntradaPasta[]>([])
   const [erroRaiz, setErroRaiz] = useState<string | undefined>()
   const [versaoArvore, setVersaoArvore] = useState(0)
@@ -121,19 +152,24 @@ export function BarraLateral({
     void carregarRaiz()
   }, [carregarRaiz])
 
-  const nomePasta = pastaProjeto.split(/[\\/]/).filter(Boolean).at(-1) ?? pastaProjeto
+  const agentes = papeis
+    ? ([
+        [papeis.construtor, 'Construtor'],
+        [papeis.revisorPrincipal, 'Revisor 1'],
+        [papeis.revisorSecundario, 'Revisor 2']
+      ] as const)
+    : []
 
   return (
-    <aside className="barra-lateral">
-      <div className="projeto-topo">
-        <div className="projeto-info" title={pastaProjeto}>
-          <span className="projeto-nome">{nomePasta || 'Sem projeto'}</span>
-          <span className="projeto-caminho">{pastaProjeto}</span>
-        </div>
-        <button className="btn-pequeno" onClick={aoAbrirPasta}>
-          Abrir pasta
-        </button>
-      </div>
+    <aside className="barra-lateral" aria-label="Explorer" hidden={oculta}>
+      <nav className="abas-lateral" role="tablist">
+        {ABAS.map((a) => (
+          <button key={a.id} role="tab" aria-selected={aba === a.id} onClick={() => setAba(a.id)}>
+            <Icone nome={a.icone} tamanho={13} />
+            {a.rotulo}
+          </button>
+        ))}
+      </nav>
 
       {!ehGit && pastaProjeto && (
         <div className="aviso-git">
@@ -144,24 +180,15 @@ export function BarraLateral({
         </div>
       )}
 
-      <nav className="abas-lateral" role="tablist">
-        <button className={aba === 'arquivos' ? 'ativa' : ''} onClick={() => setAba('arquivos')}>
-          Arquivos
-        </button>
-        <button className={aba === 'historico' ? 'ativa' : ''} onClick={() => setAba('historico')}>
-          Histórico
-        </button>
-        <button className={aba === 'limites' ? 'ativa' : ''} onClick={() => setAba('limites')}>
-          Limites
-        </button>
-      </nav>
-
       <div className="lateral-corpo">
         {aba === 'arquivos' && (
           <div className="arvore">
-            <div className="arvore-acoes">
-              <button className="btn-texto" onClick={() => void carregarRaiz()}>
-                Atualizar
+            <div className="arvore-titulo">
+              <span className="arvore-pasta" title={pastaProjeto}>
+                {pastaProjeto.split(/[\\/]/).filter(Boolean).at(-1) ?? 'Sem projeto'}
+              </span>
+              <button className="btn-icone" aria-label="Atualizar" title="Atualizar arquivos" onClick={() => void carregarRaiz()}>
+                <Icone nome="atualizar" tamanho={12} />
               </button>
             </div>
             {erroRaiz && <div className="lateral-erro">{erroRaiz}</div>}
@@ -170,6 +197,7 @@ export function BarraLateral({
                 key={`${pastaProjeto}:${versaoArvore}:${entrada.caminho}`}
                 entrada={entrada}
                 nivel={0}
+                selecionado={arquivoSelecionado}
                 aoSelecionarArquivo={aoSelecionarArquivo}
               />
             ))}
@@ -185,45 +213,47 @@ export function BarraLateral({
                 className={`item-historico ${t.id === tarefaSelecionadaId ? 'ativa' : ''}`}
                 onClick={() => aoSelecionarTarefa(t)}
               >
-                <div className="item-historico-topo">
-                  <span className={`selo-estado estado-${t.estado}`}>{ROTULO_ESTADO[t.estado]}</span>
+                <span className="item-historico-titulo">{t.titulo}</span>
+                <span className="item-historico-topo">
+                  <span className={`selo-estado estado-${t.estado}`}>
+                    {t.estado === 'em_revisao' && t.id !== tarefaAtivaId ? 'Interrompida' : ROTULO_ESTADO[t.estado]}
+                  </span>
                   {t.critica && <span className="selo-critica">Tarefa crítica</span>}
                   <span className="item-historico-rodadas">{t.rodadas.length} Rod.</span>
-                </div>
-                <div className="item-historico-titulo">{t.titulo}</div>
+                </span>
               </button>
             ))}
           </div>
         )}
 
         {aba === 'limites' && (
-          <div className="lista-limites">
-            {(consumo?.porAgente ?? []).map((a) => (
-              <div key={a.agente} className="cartao-limite">
-                <div className="cartao-limite-topo">
-                  <span className="agente-nome">{ROTULO_AGENTE[a.agente]}</span>
-                  {a.estimativa && <span className="selo-estimativa">estimativa</span>}
-                </div>
-                <div className="limite-linha">
-                  <span>Hoje</span>
-                  <strong>{formatarNumero(a.hoje.total)} tokens</strong>
-                </div>
-                <div className="limite-detalhe">
-                  {formatarNumero(a.hoje.entrada)} entr. · {formatarNumero(a.hoje.saida)} saíd.
-                </div>
-                <div className="limite-linha">
-                  <span>7 dias</span>
-                  <strong>{formatarNumero(a.semana.total)} tokens</strong>
-                </div>
-                <div className="limite-detalhe">
-                  {formatarNumero(a.semana.entrada)} entr. · {formatarNumero(a.semana.saida)} saíd.
-                </div>
-              </div>
-            ))}
-            {!consumo && <div className="lateral-vazio">Carregando consumo...</div>}
-          </div>
+          <Limites
+            key={pastaProjeto}
+            pasta={pastaProjeto}
+            visivel={!oculta}
+            escopo={escopo}
+            aoMudarEscopo={setEscopo}
+          />
         )}
       </div>
+
+      {papeis && (
+        <section className="agentes" aria-label="Agentes">
+          <div className="arvore-titulo">
+            <span>Agentes</span>
+            <button className="btn-icone" aria-label="Configurar papéis" title="Configurar papéis" onClick={aoAbrirPapeis}>
+              <Icone nome="ajustes" tamanho={13} />
+            </button>
+          </div>
+          {agentes.map(([agente, funcao]) => (
+            <button key={funcao} className="agente" onClick={aoAbrirPapeis}>
+              <SimboloAgente agente={agente} tamanho={14} />
+              <span className="agente-nome">{NOME_CURTO[agente]}</span>{' '}
+              <span className="agente-funcao">{funcao}</span>
+            </button>
+          ))}
+        </section>
+      )}
     </aside>
   )
 }

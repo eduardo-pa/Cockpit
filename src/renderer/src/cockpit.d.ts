@@ -1,7 +1,10 @@
 /// <reference types="vite/client" />
 import type { ResumoConsumo } from '../../domain/consumo'
+import type { Papeis } from '../../domain/papeis'
 import type { Tarefa } from '../../domain/rodadas'
 import type { ConteudoArquivoProjeto, EntradaPasta } from '../../main/arquivos-projeto'
+import type { ResultadoEnvioChat } from '../../main/envio-chat'
+import type { CandidatoSessao } from '../../main/registro-sessao'
 import type { DiffProjeto } from '../../main/revisores/git-diff'
 import type { Comando } from '../../shared/comandos'
 export {}
@@ -13,6 +16,7 @@ declare global {
     cockpit: {
       terminal: {
         pronto(cols: number, rows: number): void
+        reiniciar(cols: number, rows: number): Promise<{ ok: boolean; motivo?: string }>
         digitar(dados: string): void
         redimensionar(cols: number, rows: number): void
         aoReceber(cb: (dados: string) => void): Cancelar
@@ -23,12 +27,15 @@ declare global {
       }
       chat: {
         pronto(): void
-        enviar(texto: string): Promise<{ ok: boolean; motivo?: string }>
+        enviar(texto: string): Promise<ResultadoEnvioChat>
+        escolherSessao(id: string): Promise<{ ok: boolean; motivo?: string }>
         aoReiniciar(cb: () => void): Cancelar
         aoReceberLinhas(cb: (linhas: string[]) => void): Cancelar
+        aoSessaoAmbigua(cb: (candidatos: CandidatoSessao[]) => void): Cancelar
+        aoTrocaExpirada(cb: () => void): Cancelar
       }
       projeto: {
-        info(): Promise<{ pasta: string; ehGit: boolean }>
+        info(): Promise<{ pasta: string; ehGit: boolean; ramo?: string }>
         escolherPasta(): Promise<{ ok: boolean; pasta?: string; cancelado?: boolean; motivo?: string }>
         gitInit(): Promise<{ ok: boolean; ehGit?: boolean; motivo?: string }>
         listarArquivos(subpasta?: string): Promise<EntradaPasta[]>
@@ -41,6 +48,12 @@ declare global {
         aoChamar(cb: (evento: { tarefa: string; emAndamento: boolean }) => void): Cancelar
         aoAtualizar(cb: (tarefa: Tarefa) => void): Cancelar
         enviarVeredito(tarefaId: string, decisao: string): Promise<{ ok: boolean; motivo?: string }>
+        verificarCommit(tarefaId: string): Promise<string>
+        manual(titulo: string, resumo: string): Promise<{ ok: boolean; texto?: string; motivo?: string }>
+      }
+      papeis: {
+        obter(): Promise<{ papeis: Papeis; ocupado: boolean } | undefined>
+        salvar(papeis: Papeis, confirmarReinicio: boolean): Promise<{ ok: boolean; motivo?: string }>
       }
       consumo: {
         resumo(): Promise<ResumoConsumo>

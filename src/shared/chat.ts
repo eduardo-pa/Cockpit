@@ -70,9 +70,11 @@ function aplicarRegistro(itens: ItemChat[], r: Registro, estado: EstadoChat): vo
     if (Array.isArray(conteudo) && conteudo.some((b) => ehObjeto(b) && b['type'] === 'tool_result')) {
       for (const b of conteudo) {
         if (!ehObjeto(b) || b['type'] !== 'tool_result') continue
-        const alvo = itens.findLast((i) => i.tipo === 'ferramenta' && i.id === b['tool_use_id'])
+        const idx = itens.findLastIndex((i) => i.tipo === 'ferramenta' && i.id === b['tool_use_id'])
+        const alvo = idx >= 0 ? itens[idx] : undefined
         if (alvo?.tipo === 'ferramenta') {
-          alvo.resultado = { texto: textoDosBlocos(b['content']), erro: b['is_error'] === true }
+          // Compartilhamento estrutural (S03): só clona o item realmente atualizado.
+          itens[idx] = { ...alvo, resultado: { texto: textoDosBlocos(b['content']), erro: b['is_error'] === true } }
         }
       }
       return
@@ -99,9 +101,10 @@ function aplicarRegistro(itens: ItemChat[], r: Registro, estado: EstadoChat): vo
   }
 }
 
-/** Aplica linhas novas do registro. Pura: não altera o estado recebido. */
+/** Aplica linhas novas do registro com compartilhamento estrutural (S03). */
 export function aplicarLinhas(anterior: EstadoChat, linhas: string[]): EstadoChat {
-  const estado: EstadoChat = { ...anterior, itens: anterior.itens.map((i) => ({ ...i })) }
+  const itens = [...anterior.itens]
+  const estado: EstadoChat = { ...anterior, itens }
   for (const linha of linhas) {
     if (!linha.trim()) continue
     let r: unknown
@@ -110,7 +113,7 @@ export function aplicarLinhas(anterior: EstadoChat, linhas: string[]): EstadoCha
     } catch {
       continue
     }
-    if (ehObjeto(r)) aplicarRegistro(estado.itens, r, estado)
+    if (ehObjeto(r)) aplicarRegistro(itens, r, estado)
   }
   return estado
 }

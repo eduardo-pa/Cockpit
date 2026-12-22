@@ -1,5 +1,65 @@
 import { describe, expect, it } from 'vitest'
-import { extrairConsumoClaude, resumirConsumo, type RegistroConsumo } from './consumo'
+import {
+  extrairConsumoClaude,
+  inicioDiaHoje,
+  inicioJanelaSeteDias,
+  montarResumoConsumo,
+  resumirConsumo,
+  type LinhaAgregadaConsumo,
+  type RegistroConsumo
+} from './consumo'
+
+describe('montarResumoConsumo', () => {
+  const linha: LinhaAgregadaConsumo = {
+    agente: 'codex',
+    estimativa: false,
+    hojeEntrada: 1,
+    hojeSaida: 2,
+    hojeTotal: 3,
+    hojeChamadas: 1,
+    semanaEntrada: 4,
+    semanaSaida: 5,
+    semanaTotal: 9,
+    semanaChamadas: 2
+  }
+
+  it('separa o total global do projeto, com os 3 Agentes em ambos', () => {
+    const resumo = montarResumoConsumo([linha], new Date(), { projeto: 'E:\\GQD', linhas: [] })
+    expect(resumo.projeto).toBe('E:\\GQD')
+    expect(resumo.porAgente[2]?.semana.total).toBe(9)
+    expect(resumo.porAgenteProjeto?.map((a) => a.agente)).toEqual(['claude', 'agy', 'codex'])
+    expect(resumo.porAgenteProjeto?.[2]?.semana.total).toBe(0)
+  })
+
+  it('omite os campos de projeto sem sessão', () => {
+    const resumo = montarResumoConsumo([linha])
+    expect(resumo).not.toHaveProperty('projeto')
+    expect(resumo).not.toHaveProperty('porAgenteProjeto')
+  })
+})
+
+describe('períodos locais', () => {
+  it('começa hoje e a janela de 7 dias na meia-noite local, cruzando o ano', () => {
+    const agora = new Date(2027, 0, 3, 23, 59)
+    expect(inicioDiaHoje(agora)).toEqual(new Date(2027, 0, 3))
+    expect(inicioJanelaSeteDias(agora)).toEqual(new Date(2026, 11, 28))
+  })
+
+  it('ignora registros futuros', () => {
+    const agora = new Date(2026, 11, 22, 15)
+    const futuro: RegistroConsumo = {
+      id: 'f',
+      agente: 'agy',
+      projeto: 'p',
+      tokensEntrada: 1,
+      tokensSaida: 1,
+      tokensTotal: 2,
+      estimativa: false,
+      criadoEm: new Date(2026, 11, 22, 16).toISOString()
+    }
+    expect(resumirConsumo([futuro], agora).porAgente[1]?.semana.chamadas).toBe(0)
+  })
+})
 
 describe('extrairConsumoClaude', () => {
   it('deduplica por message.id mantendo o maior total e marca estimativa=true', () => {

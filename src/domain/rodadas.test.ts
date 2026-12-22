@@ -1,12 +1,21 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ParecerRevisor, RevisorPort } from './revisor'
-import { OrquestradorRodadas, type DiffCalculado, type PortasOrquestrador, type Veredito } from './rodadas'
+import {
+  ErroSessaoEncerrada,
+  OrquestradorRodadas,
+  type DiffCalculado,
+  type PortasOrquestrador,
+  type Tarefa,
+  type Veredito
+} from './rodadas'
 
 const diffValido: DiffCalculado = {
   texto: 'diff --git a/a.ts b/a.ts\n+ok',
   vazio: false,
-  truncado: false,
-  arquivos: ['a.ts']
+  incompleto: false,
+  motivosIncompleto: [],
+  arquivos: ['a.ts'],
+  identificacao: 'hash-1'
 }
 
 const parecerOk = (revisor: 'agy' | 'codex', sugestoes: ParecerRevisor['sugestoes'] = []): ParecerRevisor => ({
@@ -29,27 +38,157 @@ function criarPortas(overrides: Partial<PortasOrquestrador> = {}): {
   portas: PortasOrquestrador
   principal: RevisorPort
   secundario: RevisorPort
-  gravarVeredito: ReturnType<typeof vi.fn>
 } {
   const principal: RevisorPort = { nome: 'agy', revisar: vi.fn(async () => parecerOk('agy')) }
   const secundario: RevisorPort = { nome: 'codex', revisar: vi.fn(async () => parecerOk('codex')) }
-  const gravarVeredito = vi.fn(async () => {})
   const portas: PortasOrquestrador = {
     revisorPrincipal: principal,
     revisorSecundario: secundario,
     pastaProjeto: 'E:\\GQD',
     obterDiff: vi.fn(async () => diffValido),
+    obterIdentificacao: vi.fn(async () => 'hash-1'),
     lerAgentsMd: vi.fn(async () => 'AGENTS'),
     lerVereditosMd: vi.fn(async () => undefined),
-    gravarVeredito,
     aguardarVeredito: vi.fn(async () => ({ decisao: 'Seguir abordagem A', emitidoEm: '2026-12-22T03:00:00Z' })),
     ...overrides
   }
-  return { portas, principal, secundario, gravarVeredito }
+  return { portas, principal, secundario }
 }
 
+function adiado<T>() {
+  let resolver!: (valor: T) => void
+  let rejeitar!: (erro: unknown) => void
+  const promessa = new Promise<T>((res, rej) => {
+    resolver = res
+    rejeitar = rej
+  })
+  return { promessa, resolver, rejeitar }
+}
+
+describe('progresso dos Revisores em tempo real', () => {
+  function preparar(overrides: Partial<PortasOrquestrador> = {}) {
+    const agy = adiado<ParecerRevisor>()
+    const codex = adiado<ParecerRevisor>()
+    const snapshots: Tarefa[] = []
+    let segundo = 0
+    const criadas = criarPortas({
+      agora: () => new Date(Date.UTC(2026, 0, 1, 0, 0, segundo++)),
+      aoAtualizar: (t) => {
+        snapshots.push(t)
+      },
+      aoRegistrarParecer: vi.fn(),
+      ...overrides
+    })
+    vi.mocked(criadas.principal.revisar).mockReturnValue(agy.promessa)
+    vi.mocked(criadas.secundario.revisar).mockReturnValue(codex.promessa)
+    const ultima = () => snapshots.at(-1)?.rodadas.at(-1)
+    const estados = () => ultima()?.execucoes?.map((e) => e.estado)
+    return { ...criadas, agy, codex, snapshots, ultima, estados }
+  }
+  const pedido = { tarefa: 'T', resumoMudanca: 'R', tarefaCritica: true }
+
+  it('publica cada Parecer ao finalizar, em ordem determinística e sem Acordo parcial', async () => {
+    const c = preparar()
+    const promessa = new OrquestradorRodadas(c.portas).pedirRevisao(pedido)
+
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'revisando']))
+    const inicial = c.snapshots.at(-1)!
+
+    c.codex.resolver(parecerOk('codex'))
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'concluida']))
+    const parcial = c.snapshots.at(-1)!
+    expect(parcial.estado).toBe('em_revisao')
+    expect(parcial.identificacaoAcordo).toBeUndefined()
+    expect(c.ultima()?.pareceres.map((p) => p.revisor)).toEqual(['codex'])
+    expect(c.portas.aoRegistrarParecer).toHaveBeenCalledTimes(1)
+
+    c.agy.resolver(parecerOk('agy'))
+    const res = await promessa
+    const rodada = res.tarefa.rodadas[0]!
+    expect(res.tarefa.estado).toBe('acordo')
+    expect(rodada.pareceres.map((p) => p.revisor)).toEqual(['agy', 'codex'])
+    expect(c.portas.aoRegistrarParecer).toHaveBeenCalledTimes(2)
+    const [a, b] = rodada.execucoes!
+    expect(a!.finalizadaEm! > b!.finalizadaEm!).toBe(true)
+    expect(b!.finalizadaEm! > b!.iniciadaEm).toBe(true)
+    // Snapshots antigos não mudam depois.
+    expect(inicial.rodadas[0]?.execucoes?.map((e) => e.estado)).toEqual(['revisando', 'revisando'])
+    expect(parcial.rodadas[0]?.pareceres).toHaveLength(1)
+  })
+
+  it('publica a falha sanitizada sem esperar o outro Revisor', async () => {
+    const c = preparar()
+    let resolvida = false
+    const promessa = new OrquestradorRodadas(c.portas).pedirRevisao(pedido).finally(() => (resolvida = true))
+
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'revisando']))
+    c.codex.rejeitar(new Error('token=EXAMPLE_ERROR_VALUE'))
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'falhou']))
+    expect(c.ultima()?.falhas[0]?.revisor).toBe('codex')
+    expect(JSON.stringify(c.snapshots)).not.toContain('EXAMPLE_ERROR_VALUE')
+    expect(resolvida).toBe(false)
+
+    c.agy.resolver(parecerOk('agy'))
+    expect((await promessa).tarefa.estado).toBe('erro_revisor')
+  })
+
+  it('no cancelamento espera todos e não publica resultados posteriores', async () => {
+    const controller = new AbortController()
+    const c = preparar({ sinal: controller.signal })
+    let resolvida = false
+    const promessa = new OrquestradorRodadas(c.portas).pedirRevisao(pedido).finally(() => (resolvida = true))
+    const rejeicao = expect(promessa).rejects.toThrow(ErroSessaoEncerrada)
+
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'revisando']))
+    c.codex.resolver(parecerOk('codex'))
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'concluida']))
+    const publicados = c.snapshots.length
+    controller.abort()
+    expect(resolvida).toBe(false)
+    c.agy.resolver(parecerOk('agy'))
+
+    await rejeicao
+    expect(c.snapshots).toHaveLength(publicados)
+    expect(c.portas.aoRegistrarParecer).toHaveBeenCalledTimes(1)
+  })
+
+  it('publica o progresso do Revisor secundário chamado no Impasse', async () => {
+    const c = preparar({ limiteRodadas: 1 })
+    const promessa = new OrquestradorRodadas(c.portas).pedirRevisao({ tarefa: 'T', resumoMudanca: 'R' })
+    c.agy.resolver(parecerBloqueante('agy', 'P'))
+
+    await vi.waitFor(() => expect(c.estados()).toEqual(['concluida', 'revisando']))
+    expect(c.snapshots.at(-1)?.estado).toBe('em_revisao')
+    expect(c.portas.aguardarVeredito).not.toHaveBeenCalled()
+
+    c.codex.resolver(parecerBloqueante('codex', 'P2'))
+    const res = await promessa
+    expect(res.tarefa.rodadas[0]?.execucoes?.map((e) => e.estado)).toEqual(['concluida', 'concluida'])
+    expect(c.portas.aoRegistrarParecer).toHaveBeenCalledTimes(2)
+  })
+
+  it('não engole falha de callback e ainda registra o outro Revisor', async () => {
+    const registrar = vi.fn().mockRejectedValueOnce(new Error('Falha ao gravar consumo'))
+    const c = preparar({ aoRegistrarParecer: registrar })
+    let resolvida = false
+    const promessa = new OrquestradorRodadas(c.portas).pedirRevisao(pedido).finally(() => (resolvida = true))
+
+    await vi.waitFor(() => expect(c.estados()).toEqual(['revisando', 'revisando']))
+    c.codex.resolver(parecerOk('codex'))
+    await vi.waitFor(() => expect(registrar).toHaveBeenCalledTimes(1))
+    expect(resolvida).toBe(false)
+    c.agy.resolver(parecerOk('agy'))
+
+    const res = await promessa
+    expect(res.tarefa.estado).toBe('erro_revisor')
+    expect(res.textoConstrutor).toContain('Falha ao gravar consumo')
+    expect(res.tarefa.rodadas[0]?.pareceres).toHaveLength(2)
+    expect(registrar).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('OrquestradorRodadas', () => {
-  it('alcança Acordo na 1ª Rodada preservando Sugestões sem acionar o Codex em tarefa comum', async () => {
+  it('alcança Acordo na 1ª Rodada, grava identificacaoAcordo e preserva Sugestões', async () => {
     const { portas, principal, secundario } = criarPortas()
     vi.mocked(principal.revisar).mockResolvedValueOnce(
       parecerOk('agy', [{ titulo: 'Clareza', detalhe: 'Simplificar expressão' }])
@@ -58,10 +197,12 @@ describe('OrquestradorRodadas', () => {
     const res = await orq.pedirRevisao({ tarefa: 'T1', resumoMudanca: 'Ajuste simples' })
 
     expect(res.tarefa.estado).toBe('acordo')
+    expect(res.tarefa.identificacaoAcordo).toBe('hash-1')
     expect(res.tarefa.rodadas).toHaveLength(1)
+    expect(res.tarefa.rodadas[0]?.status).toBe('concluida')
     expect(res.textoConstrutor).toContain('Acordo alcançado na Rodada 1')
+    expect(res.textoConstrutor).toContain('verificar_commit')
     expect(res.textoConstrutor).toContain('Clareza')
-    expect(principal.revisar).toHaveBeenCalledTimes(1)
     expect(secundario.revisar).not.toHaveBeenCalled()
   })
 
@@ -82,8 +223,8 @@ describe('OrquestradorRodadas', () => {
     expect(secundario.revisar).not.toHaveBeenCalled()
   })
 
-  it('entra em Impasse após limite de Rodadas, chama Codex e grava Veredito', async () => {
-    const { portas, principal, secundario, gravarVeredito } = criarPortas()
+  it('entra em Impasse após limite de Rodadas, chama Codex e aplica Veredito já persistido', async () => {
+    const { portas, principal, secundario } = criarPortas()
     vi.mocked(principal.revisar)
       .mockResolvedValueOnce(parecerBloqueante('agy', 'Problema 1'))
       .mockResolvedValueOnce(parecerBloqueante('agy', 'Problema 2'))
@@ -101,7 +242,6 @@ describe('OrquestradorRodadas', () => {
     expect(estados).toContain('impasse')
     expect(r2.tarefa.estado).toBe('acordo')
     expect(r2.tarefa.veredito?.decisao).toBe('Seguir abordagem A')
-    expect(gravarVeredito).toHaveBeenCalledTimes(1)
     expect(r2.textoConstrutor).toContain('diretriz incontestável')
   })
 
@@ -116,44 +256,101 @@ describe('OrquestradorRodadas', () => {
     expect(secundario.revisar).toHaveBeenCalledTimes(1)
   })
 
-  it('nunca pula falha de Revisor nem declara Acordo', async () => {
-    const { portas, principal } = criarPortas()
-    vi.mocked(principal.revisar).mockRejectedValueOnce(new Error('timeout'))
-    const orq = new OrquestradorRodadas(portas)
-    const res = await orq.pedirRevisao({ tarefa: 'T4', resumoMudanca: 'R' })
+  it('invalida Rodada quando o repositório muda durante a revisão (B01)', async () => {
+    let hashAtual = 'hash-1'
+    const { portas, principal } = criarPortas({
+      obterIdentificacao: async () => hashAtual
+    })
+    vi.mocked(principal.revisar).mockImplementationOnce(async () => {
+      hashAtual = 'hash-2'
+      return parecerOk('agy')
+    })
 
-    expect(res.tarefa.estado).toBe('erro_revisor')
-    expect(res.tarefa.rodadas[0]?.falhas).toEqual([{ revisor: 'agy', mensagem: 'timeout' }])
-    expect(res.textoConstrutor).toContain('confirmação explícita do humano')
+    const orq = new OrquestradorRodadas(portas)
+    const res = await orq.pedirRevisao({ tarefa: 'T-race', resumoMudanca: 'R1' })
+    expect(res.tarefa.estado).toBe('em_andamento')
+    expect(res.tarefa.identificacaoAcordo).toBeUndefined()
+    expect(res.tarefa.rodadas[0]?.status).toBe('invalidada')
+    expect(res.textoConstrutor).toContain('mudou durante a revisão')
   })
 
-  it('não declara Acordo quando o diff está truncado ou vazio', async () => {
-    const vazio = criarPortas({ obterDiff: vi.fn(async () => ({ texto: '', vazio: true, truncado: false, arquivos: [] })) })
+  it('registra falha explícita ao ler AGENTS.md e não conta Rodada (B05)', async () => {
+    const { portas, principal, secundario } = criarPortas({
+      lerAgentsMd: vi.fn().mockRejectedValueOnce(Object.assign(new Error('sem permissão'), { code: 'EACCES' })).mockResolvedValue('AGENTS')
+    })
+    vi.mocked(principal.revisar)
+      .mockResolvedValueOnce(parecerBloqueante('agy', 'P1'))
+      .mockResolvedValueOnce(parecerOk('agy'))
+
+    const orq = new OrquestradorRodadas(portas)
+    const rFalha = await orq.pedirRevisao({ tarefa: 'T-ctx', resumoMudanca: 'R0' })
+    expect(rFalha.tarefa.estado).toBe('erro_revisor')
+    expect(rFalha.tarefa.rodadas[0]?.status).toBe('falhou')
+    expect(rFalha.tarefa.rodadas[0]?.falhas[0]).toMatchObject({ revisor: 'cockpit' })
+    expect(principal.revisar).not.toHaveBeenCalled()
+
+    const r1 = await orq.pedirRevisao({ tarefa: 'T-ctx', resumoMudanca: 'R1' })
+    expect(r1.tarefa.estado).toBe('em_andamento')
+    expect(secundario.revisar).not.toHaveBeenCalled()
+
+    const r2 = await orq.pedirRevisao({ tarefa: 'T-ctx', resumoMudanca: 'R2' })
+    expect(r2.tarefa.estado).toBe('acordo')
+  })
+
+  it('interrompe tudo quando AbortSignal dispara durante o principal (B06)', async () => {
+    const controller = new AbortController()
+    let resolvePrincipal: ((v: ParecerRevisor) => void) | undefined
+    const estados: string[] = []
+    const { portas, principal, secundario } = criarPortas({
+      limiteRodadas: 1,
+      sinal: controller.signal,
+      aoAtualizar: (t) => {
+        estados.push(t.estado)
+      }
+    })
+    vi.mocked(principal.revisar).mockImplementationOnce(
+      () => new Promise<ParecerRevisor>((r) => (resolvePrincipal = r))
+    )
+
+    const orq = new OrquestradorRodadas(portas)
+    const promessa = orq.pedirRevisao({ tarefa: 'T-abort', resumoMudanca: 'R1' })
+    controller.abort()
+    resolvePrincipal?.(parecerBloqueante('agy', 'P1'))
+
+    await expect(promessa).rejects.toThrow(ErroSessaoEncerrada)
+    expect(secundario.revisar).not.toHaveBeenCalled()
+    expect(estados).not.toContain('impasse')
+  })
+
+  it('não declara Acordo quando o diff está incompleto por binário ou vazio (B04/B02)', async () => {
+    const vazio = criarPortas({
+      obterDiff: vi.fn(async () => ({
+        texto: '',
+        vazio: true,
+        incompleto: false,
+        motivosIncompleto: [],
+        arquivos: [],
+        identificacao: 'v'
+      }))
+    })
     const rVazio = await new OrquestradorRodadas(vazio.portas).pedirRevisao({ tarefa: 'T5', resumoMudanca: 'R' })
     expect(rVazio.textoConstrutor).toContain('git diff` vazio')
     expect(vazio.principal.revisar).not.toHaveBeenCalled()
 
-    const trunc = criarPortas({
+    const inc = criarPortas({
       obterDiff: vi.fn(async () => ({
         texto: '+a',
         vazio: false,
-        truncado: true,
-        arquivos: ['grande.bin'],
-        arquivosOmitidos: ['grande.bin']
+        incompleto: true,
+        motivosIncompleto: ['1 binário(s) omitido(s): logo.bin'],
+        arquivos: ['logo.bin'],
+        arquivosOmitidos: ['logo.bin'],
+        identificacao: 'hash-1'
       }))
     })
-    const rTrunc = await new OrquestradorRodadas(trunc.portas).pedirRevisao({ tarefa: 'T6', resumoMudanca: 'R' })
-    expect(rTrunc.tarefa.estado).toBe('erro_revisor')
-    expect(rTrunc.textoConstrutor).toContain('grande.bin')
-
-    vi.mocked(trunc.principal.revisar).mockResolvedValueOnce(parecerBloqueante('agy', 'Bloqueante parcial'))
-    const rTruncBloq = await new OrquestradorRodadas({ ...trunc.portas, limiteRodadas: 1 }).pedirRevisao({
-      tarefa: 'T6b',
-      resumoMudanca: 'R'
-    })
-    expect(rTruncBloq.tarefa.estado).toBe('erro_revisor')
-    expect(rTruncBloq.textoConstrutor).toContain('Bloqueante parcial')
-    expect(rTruncBloq.textoConstrutor).toContain('grande.bin')
+    const rInc = await new OrquestradorRodadas(inc.portas).pedirRevisao({ tarefa: 'T6', resumoMudanca: 'R' })
+    expect(rInc.tarefa.estado).toBe('erro_revisor')
+    expect(rInc.textoConstrutor).toContain('logo.bin')
   })
 
   it('mantém a mesma Tarefa ao trocar título enquanto há Bloqueantes pendentes', async () => {
@@ -215,5 +412,63 @@ describe('OrquestradorRodadas', () => {
     resolverVeredito?.({ decisao: 'Ok', emitidoEm: '2026-12-22T03:00:00Z' })
     const r1 = await p1
     expect(r1.tarefa.estado).toBe('acordo')
+  })
+
+  it('não conta Rodada incompleta ao decidir o Impasse', async () => {
+    const { portas, principal } = criarPortas()
+    vi.mocked(principal.revisar).mockResolvedValue(parecerBloqueante('agy', 'X'))
+    vi.mocked(portas.obterDiff).mockResolvedValueOnce({ ...diffValido, incompleto: true })
+    const orq = new OrquestradorRodadas(portas)
+    const pedido = { tarefa: 'T', resumoMudanca: 'R' }
+    expect((await orq.pedirRevisao(pedido)).tarefa.rodadas[0]?.status).toBe('falhou')
+    expect((await orq.pedirRevisao(pedido)).tarefa.estado).toBe('em_andamento')
+    expect(portas.aguardarVeredito).not.toHaveBeenCalled()
+  })
+
+  it('registra erro de revalidação e permite nova Rodada', async () => {
+    const { portas } = criarPortas()
+    vi.mocked(portas.obterIdentificacao).mockRejectedValueOnce(new Error('token=EXAMPLE_ERROR_VALUE'))
+    const orq = new OrquestradorRodadas(portas)
+    const pedido = { tarefa: 'T', resumoMudanca: 'R' }
+    const r = await orq.pedirRevisao(pedido)
+    expect(r.tarefa.estado).toBe('erro_revisor')
+    expect(r.tarefa.rodadas[0]?.status).toBe('falhou')
+    expect(JSON.stringify(r)).not.toContain('EXAMPLE_ERROR_VALUE')
+    expect((await orq.pedirRevisao(pedido)).tarefa.estado).toBe('acordo')
+  })
+
+  it('protege o contexto, o Parecer e cada versão do histórico antes de notificar', async () => {
+    const historico: string[] = []
+    const { portas, principal } = criarPortas({
+      aoAtualizar: (t) => { historico.push(JSON.stringify(t)) },
+      lerAgentsMd: async () => 'token=EXAMPLE_AGENTS_VALUE\nAuthorization: Bearer EXAMPLE_TOKEN_VALUE',
+      lerVereditosMd: async () => 'password: |\n  EXAMPLE_DOC_VALUE\n  EXAMPLE_DOC_SECOND_VALUE'
+    })
+    vi.mocked(principal.revisar).mockResolvedValueOnce({
+      ...parecerBloqueante('agy', 'token=EXAMPLE_FINDING_VALUE'),
+      resumo: 'password=EXAMPLE_RESPONSE_VALUE'
+    })
+    const res = await new OrquestradorRodadas(portas).pedirRevisao({
+      tarefa: 'token=EXAMPLE_TITLE_VALUE',
+      resumoMudanca: '{"password":"EXAMPLE_JSON_VALUE"}',
+      argumentosConstrutor: 'token=EXAMPLE_ARG_VALUE'
+    })
+    expect(res.tarefa.estado).toBe('erro_revisor')
+    expect(res.tarefa.rodadas[0]?.diffIncompleto).toBe(true)
+    expect(principal.revisar).toHaveBeenCalledOnce()
+    expect(JSON.stringify([historico, res, vi.mocked(principal.revisar).mock.calls])).not.toContain('EXAMPLE_')
+  })
+
+  it('retira o Acordo se a persistência da Tarefa falhar', async () => {
+    const { portas } = criarPortas({
+      aoAtualizar: (tarefa) => {
+        if (tarefa.estado === 'acordo') throw new Error('Falha ao gravar')
+      }
+    })
+    const orq = new OrquestradorRodadas(portas)
+    const resposta = await orq.pedirRevisao({ tarefa: 'T', resumoMudanca: 'R' })
+    expect(resposta.tarefa.estado).toBe('erro_revisor')
+    expect(orq.obterTarefaAtiva()?.identificacaoAcordo).toBeUndefined()
+    expect(resposta.tarefa.rodadas[0]?.status).toBe('falhou')
   })
 })
