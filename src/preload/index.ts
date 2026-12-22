@@ -24,9 +24,23 @@ contextBridge.exposeInMainWorld('cockpit', {
     aoReiniciar: (cb: () => void) => ouvir('chat:reiniciar', cb),
     aoReceberLinhas: (cb: (linhas: string[]) => void) => ouvir('chat:linhas', cb)
   },
+  projeto: {
+    info: () => ipcRenderer.invoke('projeto:info'),
+    escolherPasta: () => ipcRenderer.invoke('projeto:escolher-pasta'),
+    gitInit: () => ipcRenderer.invoke('projeto:git-init'),
+    listarArquivos: (subpasta?: string) => ipcRenderer.invoke('projeto:listar-arquivos', subpasta),
+    lerArquivo: (caminho: string) => ipcRenderer.invoke('projeto:ler-arquivo', caminho),
+    diff: () => ipcRenderer.invoke('projeto:diff')
+  },
   revisao: {
+    estado: () => ipcRenderer.invoke('revisao:estado'),
+    historico: () => ipcRenderer.invoke('revisao:historico'),
     aoChamar: (cb: (evento: { tarefa: string; emAndamento: boolean }) => void) => ouvir('revisao:chamada', cb),
     aoAtualizar: (cb: (tarefa: unknown) => void) => ouvir('revisao:atualizada', cb),
     enviarVeredito: (tarefaId: string, decisao: string) => ipcRenderer.invoke('revisao:veredito', tarefaId, decisao)
+  },
+  consumo: {
+    resumo: () => ipcRenderer.invoke('consumo:resumo'),
+    aoAtualizar: (cb: (resumo: unknown) => void) => ouvir('consumo:atualizado', cb)
   }
 })
