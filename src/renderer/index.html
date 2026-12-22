@@ -2,15 +2,11 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
     <title>Cockpit</title>
-    <style>
-      html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
-      #terminal { position: absolute; inset: 8px; }
-    </style>
   </head>
   <body>
-    <div id="terminal"></div>
-    <script type="module" src="./src/main.ts"></script>
+    <div id="raiz"></div>
+    <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

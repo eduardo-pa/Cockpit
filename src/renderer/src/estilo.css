@@ -1,0 +1,138 @@
+:root {
+  --fundo: #0d0f14;
+  --painel: #151821;
+  --painel-2: #1b1f2a;
+  --borda: #262b38;
+  --texto: #e6e8ee;
+  --texto-2: #9aa1b2;
+  --texto-3: #6b7285;
+  --acento: #e2b25a;
+  --acento-suave: rgba(226, 178, 90, 0.12);
+  --ok: #5fbf8a;
+  --erro: #e06c6c;
+  --raio: 10px;
+  --altura-terminal: 340px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #raiz { margin: 0; height: 100%; }
+
+body {
+  background: var(--fundo);
+  color: var(--texto);
+  font: 14px/1.55 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  overflow: hidden;
+}
+
+.app { display: flex; flex-direction: column; height: 100%; }
+
+/* Topo */
+.topo {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--borda);
+  background: var(--painel);
+}
+.marca { font-weight: 600; color: var(--acento); letter-spacing: 0.02em; }
+.titulo-sessao { color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Chat */
+.centro { flex: 1; min-height: 0; display: flex; }
+.chat { flex: 1; overflow-y: auto; }
+.chat-coluna { max-width: 860px; margin: 0 auto; padding: 24px 20px 12px; display: flex; flex-direction: column; gap: 10px; }
+.vazio { color: var(--texto-3); text-align: center; margin-top: 18vh; }
+
+.msg { border-radius: var(--raio); overflow-wrap: anywhere; }
+.msg.humano {
+  align-self: flex-end; max-width: 80%;
+  background: var(--painel-2); border: 1px solid var(--borda);
+  padding: 8px 14px; white-space: pre-wrap;
+}
+.msg.claude { padding: 2px 2px; }
+.msg.claude > :first-child { margin-top: 0; }
+.msg.claude > :last-child { margin-bottom: 0; }
+.msg.claude a { color: var(--acento); }
+.msg.claude code { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12.5px; background: var(--painel-2); padding: 1px 5px; border-radius: 4px; }
+.msg.claude pre { background: var(--painel); border: 1px solid var(--borda); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
+.msg.claude pre code { background: none; padding: 0; }
+.msg.claude table { border-collapse: collapse; display: block; overflow-x: auto; }
+.msg.claude th, .msg.claude td { border: 1px solid var(--borda); padding: 5px 9px; text-align: left; vertical-align: top; }
+.msg.claude th { background: var(--painel); }
+
+.raciocinio { color: var(--texto-3); font-size: 12.5px; font-style: italic; }
+.fim-resposta { color: var(--texto-3); font-size: 12px; text-align: center; border-top: 1px dashed var(--borda); padding-top: 6px; margin: 4px 0 10px; }
+
+/* Cartões de ferramenta */
+.cartao { border: 1px solid var(--borda); border-radius: var(--raio); background: var(--painel); overflow: hidden; }
+.cartao-cabeca {
+  all: unset; box-sizing: border-box; width: 100%; cursor: pointer;
+  display: flex; align-items: center; gap: 10px; padding: 7px 12px; font-size: 13px;
+}
+.cartao-cabeca:hover { background: var(--painel-2); }
+.cartao-status { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--acento); }
+.cartao.executando .cartao-status { animation: pulsar 1.2s ease-in-out infinite; }
+.cartao.ok .cartao-status { background: var(--ok); }
+.cartao.erro .cartao-status { background: var(--erro); }
+.cartao-nome { font-weight: 600; flex: none; }
+.cartao-resumo { color: var(--texto-2); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
+.cartao-seta { color: var(--texto-3); flex: none; }
+.cartao-corpo { border-top: 1px solid var(--borda); padding: 8px 12px 10px; }
+.cartao-corpo pre { margin: 4px 0 8px; max-height: 320px; overflow: auto; font: 12px/1.45 'Cascadia Mono', Consolas, monospace; color: var(--texto-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rotulo { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--texto-3); }
+
+@keyframes pulsar { 50% { opacity: 0.3; } }
+
+/* Aviso de possível permissão pendente */
+.aviso {
+  max-width: 860px; width: calc(100% - 40px); margin: 0 auto 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; border-radius: var(--raio);
+  background: var(--acento-suave); border: 1px solid var(--acento); color: var(--texto);
+}
+
+/* Caixa de texto */
+.caixa-area { position: relative; max-width: 860px; width: calc(100% - 40px); margin: 0 auto 12px; }
+.aviso-envio {
+  margin-bottom: 6px; padding: 6px 10px; border-radius: 8px; font-size: 12.5px;
+  color: var(--erro); background: rgba(224, 108, 108, 0.1); border: 1px solid rgba(224, 108, 108, 0.4);
+}
+.caixa {
+  display: flex; gap: 8px; align-items: flex-end;
+  background: var(--painel); border: 1px solid var(--borda); border-radius: 14px; padding: 8px;
+}
+.caixa:focus-within { border-color: var(--acento); }
+.caixa textarea {
+  flex: 1; resize: none; border: none; outline: none; background: transparent; color: var(--texto);
+  font: inherit; padding: 6px 8px; max-height: 200px;
+}
+
+/* Menu de comandos com / */
+.menu-comandos {
+  position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 5;
+  list-style: none; margin: 0; padding: 4px;
+  background: var(--painel); border: 1px solid var(--borda); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.menu-comandos li { display: flex; align-items: baseline; gap: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.menu-comandos li.ativo { background: var(--acento-suave); }
+.cmd-nome { font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12.5px; color: var(--acento); flex: none; }
+.cmd-descricao { color: var(--texto-2); font-size: 12.5px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-etiqueta { font-size: 10.5px; color: var(--texto-3); border: 1px solid var(--borda); border-radius: 4px; padding: 0 5px; flex: none; }
+
+button {
+  font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--borda);
+  background: var(--painel-2); color: var(--texto); padding: 6px 14px;
+}
+button:hover:not(:disabled) { border-color: var(--acento); }
+button:disabled { opacity: 0.4; cursor: default; }
+.caixa button { background: var(--acento); color: #1a1408; border-color: var(--acento); font-weight: 600; }
+
+/* Gaveta do terminal: fechada, o terminal continua montado (só fica sem altura). */
+.gaveta { border-top: 1px solid var(--borda); background: var(--fundo); }
+.puxador { all: unset; cursor: pointer; display: block; width: 100%; padding: 5px 18px; font-size: 12px; color: var(--texto-3); box-sizing: border-box; }
+.puxador:hover { color: var(--texto); }
+.gaveta-conteudo { height: 0; overflow: hidden; }
+.gaveta.aberta .gaveta-conteudo { height: var(--altura-terminal); }
+.terminal { height: var(--altura-terminal); padding: 4px 8px 8px; }

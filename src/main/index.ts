@@ -1,6 +1,10 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { listarComandos } from './catalogo-comandos'
+import { prepararChat } from './chat'
 import { prepararTerminalClaude, type TerminalClaude } from './terminal'
 
 let terminal: TerminalClaude | undefined
@@ -43,7 +47,30 @@ function criarJanela(): void {
     }
   })
 
-  terminal = prepararTerminalClaude(janela.webContents, pastaProjeto)
+  // Links do chat abrem no navegador do sistema, nunca dentro do Cockpit.
+  const abrirFora = (url: string): void => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+  }
+  janela.webContents.setWindowOpenHandler(({ url }) => {
+    abrirFora(url)
+    return { action: 'deny' }
+  })
+  janela.webContents.on('will-navigate', (e, url) => {
+    if (url === janela.webContents.getURL()) return
+    e.preventDefault()
+    abrirFora(url)
+  })
+
+  // Id próprio da sessão, para o chat saber qual registro acompanhar (ADR 0004).
+  const sessionId = randomUUID()
+  const chatSessao = prepararChat(janela.webContents, pastaProjeto, sessionId)
+  terminal = prepararTerminalClaude(janela.webContents, pastaProjeto, ['--session-id', sessionId], {
+    aoLimparSessao: () => chatSessao.permitirTrocaSessao()
+  })
+
+  // Relido a cada pedido: skills instaladas durante a sessão já aparecem.
+  ipcMain.removeHandler('comandos:listar')
+  ipcMain.handle('comandos:listar', () => listarComandos(homedir(), pastaProjeto))
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     janela.loadURL(process.env['ELECTRON_RENDERER_URL'])
