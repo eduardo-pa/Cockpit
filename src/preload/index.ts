@@ -23,5 +23,8 @@ contextBridge.exposeInMainWorld('cockpit', {
     enviar: (texto: string) => ipcRenderer.invoke('chat:enviar', texto),
     aoReiniciar: (cb: () => void) => ouvir('chat:reiniciar', cb),
     aoReceberLinhas: (cb: (linhas: string[]) => void) => ouvir('chat:linhas', cb)
+  },
+  revisao: {
+    aoChamar: (cb: (evento: { tarefa: string; emAndamento: boolean }) => void) => ouvir('revisao:chamada', cb)
   }
 })

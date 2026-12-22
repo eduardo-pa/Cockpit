@@ -3,11 +3,24 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { construirPromptConstrutor } from '../domain/prompt-construtor'
 import { listarComandos } from './catalogo-comandos'
-import { prepararChat } from './chat'
+import { prepararChat, type ChatSessao } from './chat'
+import { iniciarServidorMcpLocal, type ServidorMcpLocal } from './mcp-servidor'
 import { prepararTerminalClaude, type TerminalClaude } from './terminal'
 
 let terminal: TerminalClaude | undefined
+let chatSessao: ChatSessao | undefined
+let servidorMcp: ServidorMcpLocal | undefined
+
+function encerrarSessao(): void {
+  terminal?.encerrar()
+  terminal = undefined
+  chatSessao?.encerrar()
+  chatSessao = undefined
+  void servidorMcp?.encerrar()
+  servidorMcp = undefined
+}
 
 /**
  * Até a etapa 5 (abrir pasta pela interface), o projeto vem do ambiente.
@@ -27,7 +40,7 @@ function pastaDoProjeto(): string | undefined {
   return pasta
 }
 
-function criarJanela(): void {
+async function criarJanela(): Promise<void> {
   const pastaProjeto = pastaDoProjeto()
   if (!pastaProjeto) {
     app.quit()
@@ -61,27 +74,67 @@ function criarJanela(): void {
     abrirFora(url)
   })
 
+  const web = janela.webContents
+  servidorMcp = await iniciarServidorMcpLocal({
+    descricaoPedirRevisao:
+      'Prova da ponte MCP do Cockpit (Etapa 3): apenas registra a chamada e devolve confirmação fixa. Ainda não calcula git diff nem executa Revisores.',
+    aoPedirRevisao: async (entrada) => {
+      // Etapa 3: resposta fixa para provar a ponte MCP ↔ Claude Code.
+      // Na Etapa 5 será conectada ao OrquestradorRodadas real.
+      if (!web.isDestroyed()) {
+        web.send('revisao:chamada', { tarefa: entrada.tarefa, emAndamento: false })
+      }
+      return [
+        `Ponte MCP do Cockpit operacional: chamada \`pedir_revisao\` recebida para a tarefa "${entrada.tarefa}".`,
+        'Nenhuma revisão automática foi realizada ainda (Revisores serão ligados na Etapa 5). Confirme com o humano como deseja prosseguir.'
+      ].join('\n')
+    }
+  })
+
   // Id próprio da sessão, para o chat saber qual registro acompanhar (ADR 0004).
   const sessionId = randomUUID()
-  const chatSessao = prepararChat(janela.webContents, pastaProjeto, sessionId)
-  terminal = prepararTerminalClaude(janela.webContents, pastaProjeto, ['--session-id', sessionId], {
-    aoLimparSessao: () => chatSessao.permitirTrocaSessao()
-  })
+  const promptConstrutor = construirPromptConstrutor({ pastaProjeto, modoProvaPonte: true })
+  chatSessao = prepararChat(web, pastaProjeto, sessionId)
+  terminal = prepararTerminalClaude(
+    web,
+    pastaProjeto,
+    [
+      '--session-id',
+      sessionId,
+      '--mcp-config',
+      servidorMcp.caminhoConfig,
+      '--append-system-prompt',
+      promptConstrutor
+    ],
+    {
+      aoLimparSessao: () => chatSessao?.permitirTrocaSessao()
+    }
+  )
 
   // Relido a cada pedido: skills instaladas durante a sessão já aparecem.
   ipcMain.removeHandler('comandos:listar')
   ipcMain.handle('comandos:listar', () => listarComandos(homedir(), pastaProjeto))
 
   if (process.env['ELECTRON_RENDERER_URL']) {
-    janela.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    await janela.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
-    janela.loadFile(join(__dirname, '../renderer/index.html'))
+    await janela.loadFile(join(__dirname, '../renderer/index.html'))
   }
 }
 
-app.whenReady().then(criarJanela)
+app.whenReady().then(() => {
+  void criarJanela().catch((erro) => {
+    dialog.showErrorBox('Cockpit', `Falha ao iniciar o Cockpit:\n${erro instanceof Error ? erro.message : String(erro)}`)
+    encerrarSessao()
+    app.quit()
+  })
+})
+
+app.on('before-quit', () => {
+  encerrarSessao()
+})
 
 app.on('window-all-closed', () => {
-  terminal?.encerrar()
+  encerrarSessao()
   app.quit()
 })

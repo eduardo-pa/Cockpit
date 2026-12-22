@@ -23,6 +23,9 @@ declare global {
         aoReiniciar(cb: () => void): Cancelar
         aoReceberLinhas(cb: (linhas: string[]) => void): Cancelar
       }
+      revisao: {
+        aoChamar(cb: (evento: { tarefa: string; emAndamento: boolean }) => void): Cancelar
+      }
     }
   }
 }

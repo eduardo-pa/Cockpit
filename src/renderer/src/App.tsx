@@ -17,11 +17,13 @@ export function App(): React.JSX.Element {
   const [chat, despachar] = useReducer(reduzir, undefined, chatVazio)
   const [gavetaAberta, setGavetaAberta] = useState(false)
   const [talvezEsperando, setTalvezEsperando] = useState(false)
+  const [chamadaRevisao, setChamadaRevisao] = useState<{ tarefa: string; emAndamento: boolean } | undefined>()
 
   useEffect(() => {
     const cancelar = [
       window.cockpit.chat.aoReiniciar(() => despachar({ tipo: 'reiniciar' })),
-      window.cockpit.chat.aoReceberLinhas((linhas) => despachar({ tipo: 'linhas', linhas }))
+      window.cockpit.chat.aoReceberLinhas((linhas) => despachar({ tipo: 'linhas', linhas })),
+      window.cockpit.revisao.aoChamar((evento) => setChamadaRevisao(evento))
     ]
     window.cockpit.chat.pronto()
     return () => cancelar.forEach((c) => c())
@@ -42,6 +44,11 @@ export function App(): React.JSX.Element {
       <header className="topo">
         <span className="marca">Cockpit</span>
         <span className="titulo-sessao">{chat.titulo ?? 'Nova sessão'}</span>
+        {chamadaRevisao && (
+          <span className={`selo-mcp ${chamadaRevisao.emAndamento ? 'ativo' : ''}`}>
+            {chamadaRevisao.emAndamento ? `Revisão solicitada: ${chamadaRevisao.tarefa}` : `Revisão registrada: ${chamadaRevisao.tarefa}`}
+          </span>
+        )}
       </header>
 
       <main className="centro">
