@@ -11,7 +11,7 @@ electronDist: node_modules/electron/dist
 npmRebuild: false
 publish: null
 win:
-  signAndEditExecutable: false
+  signExecutable: false
 nsis:
   oneClick: false
   perMachine: false

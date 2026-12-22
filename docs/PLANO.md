@@ -1,10 +1,12 @@
 # Plano de construção — Cockpit v1
 
-Ordem pensada para atacar primeiro o que pode derrubar o desenho (ADRs 0001–0004). Cada etapa termina com um critério verificável; se um spike falhar, paramos e revisamos o ADR correspondente antes de seguir.
+**Versão 1.0.0 para Windows x64.** A etapa 8 foi validada em 22/12/2026. A sequência abaixo registra o plano de construção. Para usar a versão atual, consulte o [guia de testes](TESTES.md) e os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md).
+
+O [Agente local opcional](adr/0006-agente-local-opcional.md) fica para a próxima entrega, começando como Revisor. A escolha da ferramenta e os requisitos de hardware continuam em aberto.
 
 ## Etapa 0 — Pré-requisitos
 
-- **Claude Code CLI instalado por você** (o Cockpit embute o `claude`; hoje ele não está no PATH). Instalações globais feitas por mim ficam presas no meu sandbox, então globais são sempre com você.
+- Com o Claude como Construtor, instalar o Claude Code e fazer login antes de iniciar o Cockpit.
 - `git init` em `E:\GQD`, `.gitignore`, `AGENTS.md` com os padrões do próprio projeto.
 - Scaffold Electron + TypeScript + Vite, Vitest para testes.
 
@@ -39,7 +41,7 @@ Ordem pensada para atacar primeiro o que pode derrubar o desenho (ADRs 0001–00
 ## Etapa 4 — Adaptadores dos Revisores
 
 - Interface única: recebe tarefa + diff + AGENTS.md + Vereditos; devolve `APROVADO` ou lista de Bloqueantes + Sugestões, mais tokens usados.
-- `agy` (`gemini-3.8-flash-high`, `-p`, `--output-format json`) e Codex (`exec --sandbox read-only`, com schema de saída). GPT-OSS 120B via `agy` como reserva do Codex.
+- Gemini via `agy`, Codex e Claude Code usam saídas estruturadas. O Cockpit segue os Papéis escolhidos e avisa se um Revisor falhar.
 - **Provar que o `agy` é só leitura:** testar `--mode plan` / `--sandbox` pedindo explicitamente que ele crie um arquivo; ele não pode conseguir. Se não houver modo seguro, o adaptador roda o `agy` numa cópia descartável do repositório.
 - Testes unitários do parse das respostas (incluindo respostas malformadas).
 
@@ -49,7 +51,7 @@ Ordem pensada para atacar primeiro o que pode derrubar o desenho (ADRs 0001–00
 
 - Máquina de estados pura, sem Electron: Tarefa → Rodada 1 → (Acordo | Rodada 2) → (Acordo | Impasse) → Veredito → Acordo.
 - O diff é calculado pelo Cockpit (`git diff`), não informado pelo Claude.
-- Tarefa crítica liga o Codex em toda Rodada; Impasse sempre chama o Codex.
+- Em Tarefa crítica, chamar os dois Revisores em toda Rodada. No Impasse, chamar o Revisor secundário caso ainda não tenha participado da Rodada.
 - Revisor que falha: nunca pular em silêncio; devolver ao Claude um estado que obrigue a confirmação do humano.
 - Veredito gravado em `docs/vereditos.md` do repositório e devolvido ao Claude como diretriz.
 
@@ -77,3 +79,10 @@ Ordem pensada para atacar primeiro o que pode derrubar o desenho (ADRs 0001–00
 - Instalador Windows (electron-builder).
 
 **Pronto quando:** instalar numa pasta limpa e rodar uma Tarefa de ponta a ponta.
+
+### Validação da versão 1.0.0
+
+- Instalação por usuário em pasta limpa. Os 92 arquivos do pacote descompactado coincidiram com os instalados. Com o Cockpit aberto, o instalador silencioso saiu com código 2 e preservou a sessão.
+- Tarefa crítica em um repositório Git temporário. O Claude implementou a soma de inteiros seguros e os 17 testes da Tarefa passaram. Em uma sessão separada do Claude Code, o Construtor chamou o MCP do Cockpit instalado. Codex e Gemini responderam sem Bloqueantes, e o SQLite registrou os dois pareceres e o consumo individual.
+- A verificação antes do commit retornou `OK`, detectou uma edição posterior como `DIVERGENTE` e voltou a retornar `OK` depois de restaurado o conteúdo revisado.
+- Em teste separado do pacote com Revisores simulados, dois ciclos com Bloqueantes provocaram um Impasse. O Veredito de teste foi registrado no Histórico e em `docs/vereditos.md`.

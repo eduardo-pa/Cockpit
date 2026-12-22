@@ -76,7 +76,8 @@ describe('criarOrquestradorSessao', () => {
     }
   })
 
-  it('valida Acordo, DIVERGENTE e edição durante revisão com Git real (B01)', async () => {
+  // Três Rodadas e várias capturas com Git real. Mesmo limite dos cenários de Veredito abaixo.
+  it('valida Acordo, DIVERGENTE e edição durante revisão com Git real (B01)', { timeout: 15_000 }, async () => {
     const pasta = mkdtempSync(join(tmpdir(), 'cockpit-orq-b01-'))
     try {
       git(pasta, ['init'])
