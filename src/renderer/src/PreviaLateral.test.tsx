@@ -91,6 +91,39 @@ describe('PreviaLateral', () => {
     expect(screen.getByText('Nenhuma alteração pendente no Git.')).toBeTruthy()
   })
 
+  it('mostra a falha original e a substituição pela reserva', () => {
+    const tarefa: Tarefa = {
+      id: 'r',
+      titulo: 'Com reserva',
+      critica: false,
+      estado: 'acordo',
+      rodadas: [
+        {
+          numero: 1,
+          status: 'concluida',
+          resumoMudanca: 'R',
+          arquivosDiff: [],
+          identificacao: 'h',
+          diffRevisado: '',
+          diffIncompleto: false,
+          motivosIncompleto: [],
+          pareceres: [{ revisor: 'claude', semBloqueantes: true, resumo: 'ok', bloqueantes: [], sugestoes: [] }],
+          falhas: [{ revisor: 'codex', mensagem: 'ETIMEDOUT', substituidaPor: 'claude' }],
+          criadaEm: '2026-12-23T00:00:00Z'
+        }
+      ],
+      criadaEm: '2026-12-23T00:00:00Z',
+      atualizadaEm: '2026-12-23T00:00:00Z'
+    }
+
+    render(
+      <PreviaLateral aba="revisoes" aoMudarAba={vi.fn()} aoFechar={vi.fn()} tarefa={tarefa} aoAtualizarDiff={vi.fn()} />
+    )
+    expect(screen.getByText(/ETIMEDOUT/)).toBeTruthy()
+    expect(screen.getByText(/substituído pela reserva Claude Code/)).toBeTruthy()
+    expect(screen.getByText('reserva')).toBeTruthy()
+  })
+
   it('tolera Tarefa antiga sem status, motivosIncompleto ou diffRevisado', () => {
     const antiga = {
       id: 'old',

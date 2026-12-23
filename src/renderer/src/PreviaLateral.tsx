@@ -318,6 +318,7 @@ export function PreviaLateral({
                             <SimboloAgente agente={f.revisor} tamanho={15} />
                           )}
                           <strong>{ROTULO_REVISOR[f.revisor]}:</strong> {f.mensagem}
+                          {f.substituidaPor && <em> — substituído pela reserva {ROTULO_REVISOR[f.substituidaPor]}</em>}
                         </div>
                       ))}
 
@@ -326,6 +327,9 @@ export function PreviaLateral({
                           <div className="ins-selos">
                             <SimboloAgente agente={p.revisor} tamanho={16} />
                             <strong>{ROTULO_REVISOR[p.revisor]}</strong>
+                            {r.falhas.some((f) => f.substituidaPor === p.revisor) && (
+                              <span className="ins-selo ins-selo-aviso">reserva</span>
+                            )}
                             <span className={p.semBloqueantes ? 'ins-mais' : 'ins-menos'}>
                               {p.semBloqueantes
                                 ? 'Sem Bloqueantes'

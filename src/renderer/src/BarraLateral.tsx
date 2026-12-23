@@ -3,6 +3,7 @@ import type { Papeis } from '../../domain/papeis'
 import type { Tarefa } from '../../domain/rodadas'
 import type { EntradaPasta } from '../../main/arquivos-projeto'
 import type { NomeAgente } from '../../domain/revisor'
+import { DesempenhoRevisores } from './DesempenhoRevisores'
 import { Icone, SimboloAgente } from './Identidade'
 import { Limites, type EscopoConsumo } from './Limites'
 
@@ -227,13 +228,16 @@ export function BarraLateral({
         )}
 
         {aba === 'limites' && (
-          <Limites
-            key={pastaProjeto}
-            pasta={pastaProjeto}
-            visivel={!oculta}
-            escopo={escopo}
-            aoMudarEscopo={setEscopo}
-          />
+          <>
+            <DesempenhoRevisores key={`desempenho:${pastaProjeto}`} historico={historico} />
+            <Limites
+              key={pastaProjeto}
+              pasta={pastaProjeto}
+              visivel={!oculta}
+              escopo={escopo}
+              aoMudarEscopo={setEscopo}
+            />
+          </>
         )}
       </div>
 

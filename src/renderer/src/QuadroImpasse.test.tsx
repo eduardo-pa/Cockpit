@@ -89,4 +89,27 @@ describe('QuadroImpasse', () => {
     render(<QuadroImpasse tarefa={t} aoVerRevisoes={vi.fn()} aoEnviarVeredito={vi.fn()} />)
     expect(screen.getByText(/Cockpit: Falha ao ler AGENTS\.md: EACCES/)).toBeTruthy()
   })
+
+  it.each([
+    ['claude', 'no chat'],
+    ['codex', 'no terminal'],
+    [undefined, 'no chat ou no terminal']
+  ] as const)('orienta o Construtor %s %s e indica a substituição', (construtor, destino) => {
+    const t: Tarefa = {
+      ...tarefaImpasse('t4'),
+      estado: 'erro_revisor',
+      rodadas: [
+        {
+          ...tarefaImpasse('t4').rodadas[0]!,
+          status: 'falhou',
+          pareceres: [],
+          falhas: [{ revisor: 'codex', mensagem: 'tempo esgotado', substituidaPor: 'claude' }]
+        }
+      ]
+    }
+    render(<QuadroImpasse tarefa={t} construtor={construtor} aoVerRevisoes={vi.fn()} aoEnviarVeredito={vi.fn()} />)
+    const texto = screen.getByText(/tempo esgotado/).textContent
+    expect(texto).toContain(`Oriente o Construtor ${destino} após conferir`)
+    expect(texto).toContain('(coberta pela reserva ')
+  })
 })

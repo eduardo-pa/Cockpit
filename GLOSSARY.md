@@ -20,12 +20,18 @@ _Evitar_: Heavy Lifter, builder
 O papel do agente que critica a mudança do Construtor; de preferência de outra família de modelo.
 _Evitar_: Auditor, crítico
 
+**Agente local**:
+Agente que usa um modelo do LM Studio nesta máquina. Pode atuar como Construtor com as ferramentas do Codex CLI ou como Revisor por chamada direta ao servidor local.
+
+**Reserva**:
+Agente livre que o humano escolheu para cobrir a falha de um Revisor, no máximo uma vez por Rodada. Uma reserva remota também pode consumir cota.
+
 **Tarefa crítica**:
 Uma tarefa que o humano marcou para ter um segundo Revisor em toda Rodada.
 _Evitar_: Tarefa importante, prioridade alta
 
 **Papéis**:
-A escolha, por projeto, de qual Agente é o Construtor, o Revisor principal e o Revisor secundário (ADR 0005). O Revisor secundário atua em Tarefa crítica e em Impasse.
+A escolha, por projeto, de qual Agente é o Construtor, o Revisor principal e o Revisor secundário (ADRs 0005 e 0007). O Revisor secundário atua em Tarefa crítica e em Impasse.
 _Evitar_: Perfil, configuração de modelos
 
 **Rodada**:

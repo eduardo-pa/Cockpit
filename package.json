@@ -1,9 +1,9 @@
 {
   "name": "cockpit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": { "name": "Eduardo Pereira" },
   "private": true,
-  "description": "Cockpit para Windows com Claude Code, Codex e Gemini em Rodadas de revisão de código",
+  "description": "Cockpit para Windows com Claude Code, Codex, Gemini e Agente local em Rodadas de revisão de código",
   "main": "./out/main/index.js",
   "allowScripts": {
     "electron": true,

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { NomeConstrutor } from '../domain/revisor'
+import type { AgenteCli } from '../domain/revisor'
 import { ambienteLimpo, modeloAgy, prepararAgente } from './assinaturas'
 
 const resolver = (): { arquivo: string; args: string[] } => ({ arquivo: 'C:\\Tools\\cli.exe', args: [] })
@@ -16,7 +16,7 @@ const agy = (fracao: number): string =>
     }
   })
 
-function preparar(agente: NomeConstrutor, stdout: string, stderr = '', codigo = 0) {
+function preparar(agente: AgenteCli,stdout: string, stderr = '', codigo = 0) {
   return prepararAgente(agente, 'E:\\GQD', {
     resolver,
     env: { Anthropic_Api_Key: 'x', PATH: 'C:\\x' },
@@ -79,7 +79,7 @@ describe('prepararAgente', () => {
   })
 
   it('recusa CLAUDE_CONFIG_DIR diferente do que o chat acompanha, só para o Claude', async () => {
-    const com = (agente: NomeConstrutor, pasta: string, stdout: string) =>
+    const com = (agente: AgenteCli,pasta: string, stdout: string) =>
       prepararAgente(agente, 'E:\\GQD', {
         resolver,
         env: { Claude_Config_Dir: pasta },

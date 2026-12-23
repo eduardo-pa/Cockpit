@@ -1,6 +1,6 @@
 # Agente local opcional
 
-Implementação experimental na versão de desenvolvimento. A [etapa 9](../PLANO.md#etapa-9--agente-local-opcional) registra a validação com um modelo real.
+A [etapa 9](../PLANO.md#etapa-9--agente-local-opcional) registra a validação com um modelo real. O [ADR 0007](0007-construtor-local-e-reserva.md) amplia esta decisão na versão 1.1.0, incluindo o Construtor local, a consulta no início desse terminal e a reserva explícita.
 
 O adaptador `RevisorPort` do Agente local usa o [servidor local do LM Studio](https://lmstudio.ai/docs/developer/core/server) e sua [saída estruturada por JSON Schema](https://lmstudio.ai/docs/developer/openai-compat/structured-output). Essa escolha permite usar o schema dos Revisores sem acoplar o Cockpit ao carregamento do modelo ou ao hardware. O humano escolhe o modelo e inicia o servidor.
 

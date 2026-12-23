@@ -20,6 +20,7 @@ export interface OpcoesOrquestradorSessao {
   papeis?: Papeis
   revisorPrincipal?: RevisorPort
   revisorSecundario?: RevisorPort
+  revisorReserva?: RevisorPort
   obterDiff?: (sinal?: AbortSignal) => Promise<DiffCalculado>
   obterIdentificacao?: (sinal?: AbortSignal) => Promise<string>
   limiteRodadas?: number
@@ -44,6 +45,17 @@ function criarRevisor(nome: NomeAgente, papeis: Papeis): RevisorPort {
     case 'agy': return criarRevisorAgy()
     case 'codex': return criarRevisorCodex()
   }
+}
+
+/**
+ * Só há reserva se o humano a escolheu e ela está livre dos três Papéis. Um Revisor
+ * injetado (testes) precisa ser o Agente escolhido; caso contrário não há reserva.
+ */
+function criarReserva(papeis: Papeis, injetado?: RevisorPort): RevisorPort | undefined {
+  const { reserva, construtor, revisorPrincipal, revisorSecundario } = papeis
+  if (!reserva || [construtor, revisorPrincipal, revisorSecundario].includes(reserva)) return undefined
+  if (injetado) return injetado.nome === reserva ? injetado : undefined
+  return criarRevisor(reserva, papeis)
 }
 
 const LIMITE_GARANTIA_COMMIT = 'O Cockpit não intercepta commits feitos fora deste fluxo (ADR 0002).'
@@ -111,7 +123,10 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
   const obterIdentificacao =
     opcoes.obterIdentificacao ?? ((sinal?: AbortSignal) => obterIdentificacaoProjeto(opcoes.pastaProjeto, sinal))
 
+  const revisorReserva = criarReserva(papeis, opcoes.revisorReserva)
+
   const orquestrador = new OrquestradorRodadas({
+    ...(revisorReserva ? { revisorReserva } : {}),
     revisorPrincipal: opcoes.revisorPrincipal ?? criarRevisor(papeis.revisorPrincipal, papeis),
     revisorSecundario: opcoes.revisorSecundario ?? criarRevisor(papeis.revisorSecundario, papeis),
     pastaProjeto: opcoes.pastaProjeto,

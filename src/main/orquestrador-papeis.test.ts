@@ -54,6 +54,53 @@ describe('orquestrador-sessao com papéis', () => {
     }
   })
 
+  it('usa a reserva só quando escolhida e com o mesmo nome do Revisor injetado', async () => {
+    const semReserva = { ...PAPEIS_PADRAO, modeloLocal: 'org/codigo' }
+    const escolhida = { ...semReserva, reserva: 'local' as const }
+    const casos = [
+      { papeis: escolhida, injetado: 'local', chamadas: ['local'], estado: 'acordo' },
+      { papeis: semReserva, injetado: 'local', chamadas: [], estado: 'erro_revisor' },
+      { papeis: escolhida, injetado: 'claude', chamadas: [], estado: 'erro_revisor' }
+    ] as const
+    for (const caso of casos) {
+      const chamadas: string[] = []
+      const sessao = criarOrquestradorSessao({
+        pastaProjeto: 'E:\\x',
+        papeis: caso.papeis,
+        revisorPrincipal: { nome: 'codex', revisar: async () => { throw new Error('caiu') } },
+        revisorSecundario: revisor('agy', chamadas),
+        revisorReserva: revisor(caso.injetado, chamadas),
+        obterDiff: diff,
+        obterIdentificacao: async () => 'h1'
+      })
+      await sessao.pedirRevisao({ tarefa: 'T', resumo_mudanca: 'R' })
+      expect(chamadas).toEqual(caso.chamadas)
+      expect(sessao.obterTarefaAtiva()?.estado).toBe(caso.estado)
+      sessao.encerrar()
+    }
+  })
+
+  it('cria a reserva a partir da escolha nos Papéis', async () => {
+    const chamadas: string[] = []
+    const criar = vi.spyOn(local, 'criarRevisorLocal').mockReturnValue(revisor('local', chamadas))
+    try {
+      const sessao = criarOrquestradorSessao({
+        pastaProjeto: 'E:\\x',
+        papeis: { ...PAPEIS_PADRAO, modeloLocal: 'org/codigo', reserva: 'local' },
+        revisorPrincipal: { nome: 'codex', revisar: async () => { throw new Error('caiu') } },
+        revisorSecundario: revisor('agy', chamadas),
+        obterDiff: diff,
+        obterIdentificacao: async () => 'h1'
+      })
+      expect(criar).toHaveBeenCalledExactlyOnceWith('org/codigo')
+      await sessao.pedirRevisao({ tarefa: 'T', resumo_mudanca: 'R' })
+      expect(chamadas).toEqual(['local'])
+      sessao.encerrar()
+    } finally {
+      criar.mockRestore()
+    }
+  })
+
   it('sempreAmbos chama os dois Revisores mesmo sem tarefa_critica; sem ele só o principal', async () => {
     for (const sempreAmbos of [false, true]) {
       const chamadas: string[] = []

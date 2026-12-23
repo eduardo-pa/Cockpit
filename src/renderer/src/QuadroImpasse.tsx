@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
-import { ROTULO_PARTICIPANTE } from '../../domain/papeis'
+import { ROTULO_PARTICIPANTE, type Papeis } from '../../domain/papeis'
 import type { Tarefa } from '../../domain/rodadas'
 
 interface Props {
   tarefa: Tarefa
+  /** Ausente enquanto os Papéis do projeto não são conhecidos. */
+  construtor?: Papeis['construtor']
   aoVerRevisoes: () => void
   aoEnviarVeredito: (tarefaId: string, decisao: string) => Promise<{ ok: boolean; motivo?: string }>
 }
 
 const ROTULO_REVISOR = ROTULO_PARTICIPANTE
 
-export function QuadroImpasse({ tarefa, aoVerRevisoes, aoEnviarVeredito }: Props): React.JSX.Element {
+export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVeredito }: Props): React.JSX.Element {
   const [decisao, setDecisao] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [aviso, setAviso] = useState<string | undefined>()
@@ -19,6 +21,9 @@ export function QuadroImpasse({ tarefa, aoVerRevisoes, aoEnviarVeredito }: Props
     setDecisao('')
     setAviso(undefined)
   }, [tarefa.id])
+
+  // Só o Claude Code tem chat; os demais Construtores são orientados pelo terminal (ADR 0005).
+  const destino = !construtor ? 'no chat ou no terminal' : construtor === 'claude' ? 'no chat' : 'no terminal'
 
   const ultima = tarefa.rodadas.at(-1)
 
@@ -32,9 +37,13 @@ export function QuadroImpasse({ tarefa, aoVerRevisoes, aoEnviarVeredito }: Props
           </button>
         </div>
         <p>
-          {ultima?.falhas.map((f) => `${ROTULO_REVISOR[f.revisor]}: ${f.mensagem}`).join(' · ') ||
-            'A revisão não pôde ser concluída.'}{' '}
-          Oriente o Construtor no chat após conferir os detalhes (nenhum Acordo foi declarado automaticamente).
+          {ultima?.falhas
+            .map(
+              (f) =>
+                `${ROTULO_REVISOR[f.revisor]}: ${f.mensagem}${f.substituidaPor ? ` (coberta pela reserva ${ROTULO_REVISOR[f.substituidaPor]})` : ''}`
+            )
+            .join(' · ') || 'A revisão não pôde ser concluída.'}{' '}
+          Oriente o Construtor {destino} após conferir os detalhes (nenhum Acordo foi declarado automaticamente).
         </p>
       </div>
     )

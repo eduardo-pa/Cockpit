@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { NomeConstrutor } from '../domain/revisor'
+import type { AgenteCli } from '../domain/revisor'
 import { localizarClaudeReal } from './localizar-claude'
 import { depsReaisResolucao, resolverCli, type ComandoResolvido } from './resolver-executavel'
 import { executarCli, type OpcoesExecucaoCli, type ResultadoExecucaoCli } from './revisores/executar-cli'
@@ -41,7 +41,7 @@ export function modeloAgy(override = process.env['COCKPIT_AGY_MODEL']): string {
   return modelo
 }
 
-export function resolverAgente(agente: NomeConstrutor, pastaProjeto: string): ComandoResolvido {
+export function resolverAgente(agente: AgenteCli, pastaProjeto: string): ComandoResolvido {
   if (agente === 'claude') return localizarClaudeReal(pastaProjeto)
   const local = process.env['LOCALAPPDATA']
   const preferidos =
@@ -77,7 +77,7 @@ function temCotaGemini(saida: string): boolean {
 }
 
 const VERIFICACOES: Record<
-  NomeConstrutor,
+  AgenteCli,
   { args: string[]; aceita: (r: ResultadoExecucaoCli) => boolean; falha: string }
 > = {
   claude: {
@@ -107,7 +107,7 @@ const VERIFICACOES: Record<
 }
 
 export interface OpcoesValidacao {
-  agente: NomeConstrutor
+  agente: AgenteCli
   comando: ComandoResolvido
   cwd: string
   env: NodeJS.ProcessEnv
@@ -145,9 +145,9 @@ function exigirConfigClaudePadrao(env: NodeJS.ProcessEnv): void {
   }
 }
 
-/** Comando, argumentos base e ambiente para abrir o CLI interativo de um Construtor. */
+/** Comando, argumentos base e ambiente para abrir o CLI interativo de um Construtor com assinatura. */
 export async function prepararAgente(
-  agente: NomeConstrutor,
+  agente: AgenteCli,
   pastaProjeto: string,
   deps: DependenciasAssinatura = {}
 ): Promise<{ arquivo: string; args: string[]; env: NodeJS.ProcessEnv }> {
@@ -158,7 +158,7 @@ export async function prepararAgente(
     // Sem a fonte `project`, o CLAUDE.md só é lido como diretório adicional.
     env['CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD'] = '1'
   }
-  const base: Record<NomeConstrutor, () => string[]> = {
+  const base: Record<AgenteCli, () => string[]> = {
     // `--add-dir` aceita vários valores; a flag seguinte encerra a lista.
     claude: () => ['--add-dir', pastaProjeto, ...ARGS_CLAUDE_SEM_SETTINGS],
     codex: () => ARGS_CODEX_ASSINATURA,

@@ -46,7 +46,7 @@ npm.cmd run dist:win
 npm.cmd run verificar:pacote
 ```
 
-O primeiro comando gera `dist\Cockpit-Windows\Cockpit-Setup-1.0.0.exe` e recria `win-unpacked` na mesma pasta. Feche o Cockpit aberto a partir dessa pasta antes de executar. A versão vem do `package.json`.
+O primeiro comando gera `dist\Cockpit-Windows\Cockpit-Setup-1.1.0.exe` e recria `win-unpacked` na mesma pasta. Feche o Cockpit aberto a partir dessa pasta antes de executar. A versão vem do `package.json`.
 
 O segundo confere o pacote descompactado, verifica a presença e o cabeçalho do instalador e calcula seu SHA256. Para outra pasta de saída, use `npm.cmd run verificar:pacote -- dist/Cockpit-Teste-Extra`. A instalação e o fluxo abaixo ainda precisam ser testados.
 
@@ -58,7 +58,7 @@ Confira:
 4. Repita a instalação em modo silencioso com o Cockpit aberto. Não há aviso nem pergunta, e o código de saída é 2.
 
    ```powershell
-   (Start-Process .\dist\Cockpit-Windows\Cockpit-Setup-1.0.0.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
+   (Start-Process .\dist\Cockpit-Windows\Cockpit-Setup-1.1.0.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
    ```
 
 5. Desinstale com o programa fechado. O histórico e os Papéis em `%APPDATA%` continuam lá.
@@ -163,13 +163,28 @@ Sem alterações, a revisão responde que não há nenhuma mudança.
 
 ### Revisor local experimental
 
-Use a versão de desenvolvimento e o projeto temporário da seção 3. A versão 1.0.0 não reconhece a configuração local.
+Use a versão 1.1.0 e o projeto temporário da seção 3. A versão 1.0.0 não reconhece a configuração local.
 
 1. Inicie o servidor do LM Studio em `127.0.0.1:1234` com um modelo local que aceite JSON Schema. Registre o identificador, o hardware e o tamanho do contexto.
-2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Clique em **Consultar modelos**. Confira que apenas a consulta à lista ocorreu e que nenhum modelo foi escolhido automaticamente. Selecione o identificador e confira se **Agente local** aparece só nas opções de Revisor. Escolha o Papel principal, deixe **Sempre chamar os dois Revisores** desmarcado e confirme a troca.
+2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Clique em **Consultar modelos**. Confira que apenas a consulta à lista ocorreu e que nenhum modelo foi escolhido automaticamente. Selecione o identificador e confira se **Agente local** aparece nos três Papéis. Escolha o Papel de Revisor principal, deixe a reserva e **Sempre chamar os dois Revisores** desmarcadas e confirme a troca.
 3. Peça revisão manual com a Tarefa “Somar dois números”. Confira o parecer, a duração, o Histórico e o consumo, se informado. Troque `a + b` por `a - b`, prepare o arquivo e repita. Registre se o Revisor apontou o Bloqueante.
 4. Pare o servidor e peça outra revisão comum. Confira a falha da Rodada, sem Acordo e sem chamada de outro Revisor. Reabra o projeto e confira se o Papel e o identificador foram preservados. Clique em **Consultar modelos** e confira se o aviso de falha preserva o campo editável.
 5. Para remover, escolha outro Revisor no lugar do Agente local, desmarque a configuração e confirme. Faça isso antes de voltar à versão 1.0.0.
+
+### Construtor local experimental
+
+1. Inicie o LM Studio na porta 1234 e carregue um modelo com suporte a ferramentas. Confira se `codex --help` mostra `--oss` e `--local-provider`.
+2. Use a pasta temporária da seção 3. Troque a soma por uma subtração em `soma.js`. Escolha **Agente local** como Construtor. Confira o identificador e o provedor LM Studio no terminal. Só aceite permissões após conferir a pasta e a ação solicitada.
+3. Peça no terminal “Corrija a função soma em soma.js para somar os dois números. Não faça commit.” Confira a edição em **Diff** e rode `git diff -- soma.js` na pasta temporária. Se o terminal indicar somente leitura, confira a configuração do sandbox do Codex. Se faltar contexto, ajuste a janela no LM Studio conforme a memória disponível.
+4. Verifique se há revisão manual e se o chat do Claude está ausente. Os Revisores serão remotos. Só peça a revisão se quiser enviar o diff e consumir cota.
+5. Pare o servidor, encerre a sessão do CLI e clique em **Reiniciar**. Deve aparecer o aviso de falha local sem substituição. Religue o servidor antes de tentar de novo.
+
+### Reserva e desempenho
+
+1. Use o projeto de teste, com o Agente local como Revisor principal e **Sempre chamar os dois Revisores** desmarcado. Desligue o servidor. Sem reserva, confirme a falha da Rodada.
+2. Para testar uma substituição com envio externo, habilite o quarto Agente como reserva e confirme a troca. Peça nova revisão. Confira a causa original, a identificação da reserva e o parecer ou a segunda falha no Histórico. Só um parecer válido pode cobrir a falha.
+3. Atribua um Papel ao Agente reserva e confira que a reserva fica desativada. Cancele para manter a escolha anterior.
+4. Compare as execuções em **Limites → Desempenho dos Revisores** com o Histórico. Uma falha coberta continua na contagem do Agente original. Só chamadas concluídas com duração conhecida entram na média. Troque de projeto e confira a separação dos dados.
 
 ## 10. Segurança, limites e consumo
 

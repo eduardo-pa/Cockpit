@@ -1,7 +1,10 @@
 import { MARCA_REDIGIDO, sanitizarDiff, sanitizarTexto } from './protecao-credenciais'
 
-export type NomeConstrutor = 'claude' | 'agy' | 'codex'
-export type NomeAgente = NomeConstrutor | 'local'
+/** Agente com CLI próprio e login de assinatura. */
+export type AgenteCli = 'claude' | 'agy' | 'codex'
+export type NomeAgente = AgenteCli | 'local'
+/** Quem pode ocupar o Papel de Construtor; o `local` usa o Codex CLI só como ferramenta (ADR 0007). */
+export type NomeConstrutor = NomeAgente
 export type NomeRevisor = NomeAgente
 
 export interface Achado {

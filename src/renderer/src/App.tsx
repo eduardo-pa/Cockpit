@@ -515,6 +515,7 @@ export function App(): React.JSX.Element {
             <QuadroImpasse
               key={tarefaAtiva.id}
               tarefa={tarefaAtiva}
+              construtor={papelConhecido ? construtor : undefined}
               aoVerRevisoes={abrirRodada}
               aoEnviarVeredito={(id, dec) => window.cockpit.revisao.enviarVeredito(id, dec)}
             />

@@ -11,6 +11,7 @@ import { lerArquivoProjeto, listarEntradaPasta } from './arquivos-projeto'
 import { prepararAgente } from './assinaturas'
 import { listarComandos } from './catalogo-comandos'
 import { prepararChat, type ChatSessao } from './chat'
+import { prepararConstrutorLocal } from './construtor-local'
 import { criarEncerramento } from './encerramento'
 import { criarValidadorRemetente, urlRendererDev } from './ipc-seguro'
 import { iniciarServidorMcpLocal, type EntradaPedirRevisao, type ServidorMcpLocal } from './mcp-servidor'
@@ -187,7 +188,7 @@ async function iniciarSessao(
     }
   }
 
-  // Só o Claude tem MCP e chat (ADR 0004); Codex/agy usam terminal e revisão manual (ADR 0005).
+  // Só o Claude tem MCP e chat (ADR 0004); os demais usam terminal e revisão manual (ADRs 0005 e 0007).
   const ehClaude = papeis.construtor === 'claude'
   const servidorMcp = ehClaude
     ? await iniciarServidorMcpLocal({
@@ -212,8 +213,13 @@ async function iniciarSessao(
 
   let chatSessao: ChatSessao | undefined
   let terminal: TerminalClaude | undefined
-  // Todo Construtor passa por aqui a cada início e reinício: login de assinatura e ambiente limpo.
-  const prepararLancamento = () => prepararAgente(papeis.construtor, pastaProjeto)
+  // Todo Construtor passa por aqui a cada início e reinício: login de assinatura (ou presença do
+  // modelo local) e ambiente limpo.
+  const { construtor, modeloLocal } = papeis
+  const prepararLancamento = () =>
+    construtor === 'local'
+      ? prepararConstrutorLocal(modeloLocal, pastaProjeto, join(app.getPath('userData'), 'codex-local'))
+      : prepararAgente(construtor, pastaProjeto)
   try {
     if (servidorMcp) {
       // Id próprio da sessão, para o chat saber qual registro acompanhar (ADR 0004).
@@ -255,7 +261,10 @@ async function iniciarSessao(
         validar,
         rotulo: ROTULO_AGENTE[papeis.construtor],
         habilitarChat: false,
-        prepararLancamento
+        prepararLancamento,
+        ...(construtor === 'local'
+          ? { dicaFalha: 'Confira o LM Studio e o Codex CLI e use Reiniciar, ou configure os papéis.' }
+          : {})
       })
     }
   } catch (erro) {

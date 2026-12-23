@@ -3,6 +3,7 @@ import { SimboloAgente } from './Identidade'
 import {
   ROTULO_AGENTE,
   ROTULO_FUNCAO,
+  agenteLivre,
   atribuirPapel,
   mesmosPapeis,
   modeloLocalValido,
@@ -79,9 +80,12 @@ export function PapeisDoProjeto({
   const [aplicando, setAplicando] = useState(false)
   const [erro, setErro] = useState<string | undefined>()
   const mudou = !mesmosPapeis(rascunho, papeis)
-  const usaLocal = rascunho.revisorPrincipal === 'local' || rascunho.revisorSecundario === 'local'
+  const usaLocal = FUNCOES.some((funcao) => rascunho[funcao] === 'local')
   const configurandoLocal = rascunho.modeloLocal !== undefined
   const valido = !!validarPapeis(rascunho)
+  /** Aviso de que uma edição desativou a reserva; some quando o humano volta a escolher. */
+  const [reservaDesativada, setReservaDesativada] = useState<string | undefined>()
+  const candidato = rascunho.reserva ?? agenteLivre(rascunho)
   const dialogo = useRef<HTMLElement>(null)
 
   // Foco entra no diálogo e volta para quem o abriu.
@@ -154,7 +158,13 @@ export function PapeisDoProjeto({
             <select
               value={rascunho[funcao]}
               disabled={aplicando}
-              onChange={(e) => editar(atribuirPapel(rascunho, funcao, e.target.value as Papeis[FuncaoAgente]))}
+              onChange={(e) => {
+                const novo = atribuirPapel(rascunho, funcao, e.target.value as Papeis[FuncaoAgente])
+                if (rascunho.reserva && !novo.reserva) {
+                  setReservaDesativada(`${ROTULO_AGENTE[rascunho.reserva]} passou a ocupar um Papel`)
+                }
+                editar(novo)
+              }}
             >
               {opcoesPapel(rascunho, funcao).map((a) => (
                 <option key={a} value={a}>
@@ -173,7 +183,12 @@ export function PapeisDoProjeto({
           onChange={(e) => {
             const novo = { ...rascunho }
             if (e.target.checked) novo.modeloLocal = ''
-            else delete novo.modeloLocal
+            else {
+              delete novo.modeloLocal
+              // Sem a configuração não há quarto Agente: a reserva sai junto.
+              if (novo.reserva) setReservaDesativada('a configuração do Agente local foi removida')
+              delete novo.reserva
+            }
             editar(novo)
           }}
         />
@@ -204,11 +219,43 @@ export function PapeisDoProjeto({
             {!modeloLocalValido(rascunho.modeloLocal)
               ? 'Escolha um modelo na consulta ou digite o identificador sem espaços ou URL.'
               : usaLocal
-                ? 'Para remover a configuração, primeiro escolha outro Revisor no lugar do Agente local.'
-                : 'Escolha Agente local em um dos campos de Revisor acima para usá-lo.'}
-            {' '}O servidor em 127.0.0.1:1234 receberá o diff e o contexto. Os outros Agentes continuam usando seus provedores.
+                ? 'Para remover a configuração, primeiro escolha outro Agente no lugar do Agente local.'
+                : 'Escolha Agente local em um dos Papéis acima, ou habilite-o como reserva abaixo, para usá-lo.'}
+            {' '}O servidor em 127.0.0.1:1234 receberá o diff e o contexto quando ele for usado. Os outros Agentes continuam usando seus provedores.
           </p>
         </div>
+      )}
+      {candidato && (
+        <>
+          <label className="papeis-ambos">
+            <input
+              type="checkbox"
+              checked={rascunho.reserva !== undefined}
+              disabled={aplicando}
+              aria-describedby="orientacao-reserva"
+              onChange={(e) => {
+                const novo = { ...rascunho }
+                if (e.target.checked) novo.reserva = candidato
+                else delete novo.reserva
+                setReservaDesativada(undefined)
+                editar(novo)
+              }}
+            />
+            Usar {ROTULO_AGENTE[candidato]} como reserva
+          </label>
+          <p id="orientacao-reserva" className="papeis-aviso">
+            A reserva só cobre a falha de um Revisor se ela for a única, a revisão for completa e o projeto não tiver
+            mudado, no máximo uma vez por Rodada. Ela recebe o diff e o contexto da revisão
+            {candidato === 'local'
+              ? ' no servidor em 127.0.0.1:1234.'
+              : ', que são enviados a um provedor remoto e podem gerar custo.'}
+          </p>
+        </>
+      )}
+      {reservaDesativada && (
+        <p role="status" className="papeis-aviso">
+          Reserva desativada: {reservaDesativada}. Para ter uma reserva, habilite-a de novo.
+        </p>
       )}
       <label className="papeis-ambos">
         <input
@@ -219,6 +266,13 @@ export function PapeisDoProjeto({
         />
         Sempre chamar os dois Revisores (toda Tarefa vira Tarefa crítica)
       </label>
+
+      {rascunho.construtor === 'local' && (
+        <p role="note" className="papeis-aviso">
+          Construtor local experimental: requer o Codex CLI instalado e um modelo com suporte a ferramentas. Ele poderá
+          escrever nos arquivos do projeto. Revisores remotos podem enviar o diff aos provedores deles.
+        </p>
+      )}
 
       {ocupado && (
         <p className="papeis-aviso">Há Rodada ou Impasse em andamento: conclua ou dê o Veredito antes de trocar os papéis.</p>

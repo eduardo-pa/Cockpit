@@ -1,0 +1,12 @@
+/* Comparação de Revisores, no topo da aba Limites. */
+.desempenho { border-bottom: 1px solid var(--borda); line-height: 1.35; }
+.desempenho summary { padding: 7px 10px; font-weight: 600; font-size: 12.5px; cursor: pointer; }
+.desempenho summary:focus-visible { outline: 2px solid var(--acento); outline-offset: -2px; }
+.desempenho-agente { border-top: 1px solid var(--borda); padding: 4px 10px 6px; }
+.desempenho-agente h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: 12.5px; }
+.desempenho-agente dl { margin: 0; }
+.desempenho-medida { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--texto-2); }
+.desempenho-medida dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; }
+.desempenho-medida strong { color: var(--texto); font: 11.5px var(--mono); }
+.desempenho-medida small { display: block; font-size: 10.5px; color: var(--texto-3); }
+.desempenho-ausente { color: var(--texto-3); font-style: italic; }

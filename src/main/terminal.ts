@@ -29,6 +29,8 @@ export interface OpcoesTerminal {
   prepararLancamento: () => Promise<Lancamento>
   /** Nome mostrado nas mensagens do terminal. */
   rotulo?: string
+  /** Orientação após falha na preparação; o padrão pede para conferir o login. */
+  dicaFalha?: string
   /** `false` não registra `chat:enviar`: sem chat, o Cockpit nunca digita no terminal (ADR 0002). */
   habilitarChat?: boolean
 }
@@ -66,6 +68,7 @@ export function prepararTerminalClaude(
   let ultimaRows = 30
   let preparando: Promise<void> | undefined
   const rotulo = opcoes.rotulo ?? 'Claude Code'
+  const dicaFalha = opcoes.dicaFalha ?? 'Verifique o login e use Reiniciar, ou configure os papéis.'
 
   const fila = criarFilaEnvioChat({
     obterDestino: () => ptyAtual,
@@ -132,7 +135,7 @@ export function prepararTerminalClaude(
         (erro: unknown) => {
           if (encerrado) return
           const msg = sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto
-          falhar(`Não foi possível preparar o ${rotulo}:\r\n${msg}\r\nVerifique o login e use Reiniciar, ou configure os papéis.`)
+          falhar(`Não foi possível preparar o ${rotulo}:\r\n${msg}\r\n${dicaFalha}`)
         }
       )
       .finally(() => {

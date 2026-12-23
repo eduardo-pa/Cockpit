@@ -1,8 +1,8 @@
 # Plano de construção — Cockpit v1
 
-**Versão 1.0.0 para Windows x64.** A etapa 8 foi validada em 22/12/2026. A sequência abaixo registra o plano de construção. Para usar a versão atual, consulte o [guia de testes](TESTES.md) e os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md).
+**Versão 1.1.0 para Windows x64 em validação.** A sequência abaixo registra o plano de construção. Consulte o [guia de testes](TESTES.md), os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md) e o [Construtor local e a reserva](adr/0007-construtor-local-e-reserva.md).
 
-A versão de desenvolvimento inclui o [Agente local opcional](adr/0006-agente-local-opcional.md) como Revisor. A etapa 9 registra a validação com o LM Studio.
+A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 a 14 cobrem a nova versão.
 
 ## Etapa 0 — Pré-requisitos
 
@@ -98,3 +98,22 @@ A versão de desenvolvimento inclui o [Agente local opcional](adr/0006-agente-lo
 
 - **Consultar modelos** lista os identificadores do LM Studio mediante pedido do humano. A escolha continua explícita e a digitação manual permanece disponível.
 - Os testes automatizados verificam a consulta sem dados do projeto, a seleção, o tratamento de falhas e a preservação dos Papéis. Falta conferir a lista no LM Studio real pelo [roteiro de teste](TESTES.md#revisor-local-experimental).
+
+## Etapa 11 — Construtor local experimental
+
+- O Agente local pode ocupar qualquer um dos três Papéis. Como Construtor, usa o Codex CLI em modo local, com terminal interativo e revisão manual. O Cockpit confere o modelo escolhido antes de iniciar ou reiniciar.
+- O Codex CLI 0.164.0 abriu o terminal com o identificador solicitado e consultou a API Responses de um servidor simulado. No teste não interativo, a sessão indicou somente leitura. Falta validar o ciclo de edição com o modelo real e a configuração do sandbox do Windows.
+
+## Etapa 12 — Reserva de Revisor
+
+- O quarto Agente pode cobrir uma única falha de Revisor por Rodada se o humano o habilitar em Papéis. Um diff incompleto ou alterado impede a chamada da reserva. O Histórico registra a falha e a substituição.
+- Testes cobrem falha dupla, Impasse, Tarefa crítica, cancelamento, custo de uma chamada desnecessária e preservação do contexto.
+
+## Etapa 13 — Desempenho dos Revisores
+
+- A aba Limites compara o Histórico do projeto atual por Agente. A média de tempo usa somente chamadas concluídas com duração disponível. A contagem de tokens indica quantos pareceres informaram uso.
+
+## Etapa 14 — Instalador 1.1.0
+
+- Em 23/12/2026, a verificação de tipos e os 318 testes passaram. O instalador Windows x64 foi gerado e o pacote passou em `npm.cmd run verificar:pacote`. O Electron carregou o conteúdo empacotado com um SQLite temporário e mostrou o Construtor local, a reserva selecionada, a revisão manual e a comparação dos Revisores.
+- Falta testar a instalação e o [Construtor local](TESTES.md#construtor-local-experimental) com o modelo real antes de publicar a versão.

@@ -7,6 +7,19 @@ export type StatusRodada = 'em_andamento' | 'concluida' | 'falhou' | 'invalidada
 export interface FalhaRevisor {
   revisor: NomeRevisor | 'cockpit'
   mensagem: string
+  /** Preenchido só quando a reserva emitiu o Parecer no lugar; a causa original permanece. */
+  substituidaPor?: NomeRevisor
+}
+
+/** Falhas sem cobertura da reserva: qualquer uma impede o Acordo. */
+function falhasPendentes(rodada: Rodada): FalhaRevisor[] {
+  return rodada.falhas.filter((f) => !f.substituidaPor)
+}
+
+function detalharFalhas(falhas: FalhaRevisor[]): string {
+  return falhas
+    .map((f) => `- ${f.revisor}: ${f.mensagem}${f.substituidaPor ? ` (substituído pela reserva ${f.substituidaPor})` : ''}`)
+    .join('\n')
 }
 
 export interface ExecucaoRevisor {
@@ -84,6 +97,11 @@ export class ErroSessaoEncerrada extends Error {
 export interface PortasOrquestrador {
   revisorPrincipal: RevisorPort
   revisorSecundario: RevisorPort
+  /**
+   * Reserva habilitada pelo humano para o projeto: cobre no máximo uma falha por Rodada.
+   * Precisa ser um Agente distinto dos Revisores; caso contrário é ignorada.
+   */
+  revisorReserva?: RevisorPort
   pastaProjeto: string
   limiteRodadas?: number
   sinal?: AbortSignal
@@ -281,6 +299,38 @@ export class OrquestradorRodadas {
     if (erroCallback) throw erroCallback.causa
   }
 
+  /**
+   * Chamada depois que todos os Revisores obrigatórios do passo terminaram. Só age com
+   * exatamente uma falha pendente e se a reserva ainda não foi usada nesta Rodada.
+   * Sem chance de Acordo (diff incompleto ou projeto alterado), a reserva não é chamada.
+   * Devolve `true` quando o projeto mudou e a Rodada deve ser invalidada.
+   */
+  private async cobrirComReserva(
+    tarefa: Tarefa,
+    rodada: Rodada,
+    diff: DiffCalculado,
+    agentsMd: string | undefined,
+    vereditosMd: string | undefined
+  ): Promise<boolean> {
+    const { revisorReserva: reserva, revisorPrincipal, revisorSecundario } = this.portas
+    if (!reserva || reserva.nome === revisorPrincipal.nome || reserva.nome === revisorSecundario.nome) return false
+    if (rodada.execucoes?.some((e) => e.revisor === reserva.nome)) return false
+    const [falha, outra] = falhasPendentes(rodada)
+    if (!falha || outra || falha.revisor === 'cockpit') return false
+    if (diff.incompleto) return false
+    const idAtual = await this.portas.obterIdentificacao()
+    this.verificarAtivo()
+    if (idAtual !== rodada.identificacao) return true
+
+    await this.executarRevisores([reserva], tarefa, rodada, diff, agentsMd, vereditosMd)
+    if (rodada.execucoes?.some((e) => e.revisor === reserva.nome && e.estado === 'concluida')) {
+      falha.substituidaPor = reserva.nome
+      tarefa.atualizadaEm = this.agora().toISOString()
+      await this.notificar(tarefa)
+    }
+    return false
+  }
+
   private async invalidarRodada(tarefa: Tarefa, rodada: Rodada): Promise<RespostaRevisao> {
     rodada.status = 'invalidada'
     tarefa.estado = 'em_andamento'
@@ -294,6 +344,23 @@ export class OrquestradorRodadas {
   }
 
   async pedirRevisao(pedido: PedidoRevisao): Promise<RespostaRevisao> {
+    const anteriores = new Set(this.tarefaAtiva?.rodadas)
+    const resposta = await this.conduzirRevisao(pedido)
+    const rodada = this.tarefaAtiva?.rodadas.at(-1)
+    if (!rodada || anteriores.has(rodada)) return resposta
+
+    // Toda resposta ao Construtor declara a substituição, qualquer que seja o desfecho.
+    const avisos = rodada.falhas
+      .filter((f) => f.substituidaPor)
+      .map(
+        (f) =>
+          `Substituição de Revisor na Rodada ${rodada.numero}: ${f.revisor} falhou (${f.mensagem}) e a reserva ${f.substituidaPor}, habilitada pelo humano, emitiu o Parecer no lugar.`
+      )
+    if (avisos.length === 0) return resposta
+    return { ...resposta, textoConstrutor: [resposta.textoConstrutor, '', ...avisos].join('\n') }
+  }
+
+  private async conduzirRevisao(pedido: PedidoRevisao): Promise<RespostaRevisao> {
     this.verificarAtivo()
     if (this.revisaoEmCurso) {
       throw new Error('Já existe uma Rodada de revisão ou Impasse aguardando conclusão.')
@@ -418,13 +485,17 @@ export class OrquestradorRodadas {
 
       await this.executarRevisores(revisoresIniciais, tarefa, rodada, diff, agentsMd, vereditosMd)
       this.verificarAtivo()
+      if (await this.cobrirComReserva(tarefa, rodada, diff, agentsMd, vereditosMd)) {
+        return this.invalidarRodada(tarefa, rodada)
+      }
+      this.verificarAtivo()
 
-      if (rodada.falhas.length > 0) {
+      if (falhasPendentes(rodada).length > 0) {
         rodada.status = 'falhou'
         tarefa.estado = 'erro_revisor'
         tarefa.atualizadaEm = this.agora().toISOString()
         await this.notificar(tarefa)
-        const detalhes = rodada.falhas.map((f) => `- ${f.revisor}: ${f.mensagem}`).join('\n')
+        const detalhes = detalharFalhas(rodada.falhas)
         return {
           tarefa: clonarTarefa(tarefa),
           textoConstrutor: [
@@ -488,7 +559,7 @@ export class OrquestradorRodadas {
 
       // Conta apenas Rodadas concluídas (todos os pareceres obrigatórios e sem falhas).
       const rodadasConcluidas = 1 + tarefa.rodadas.filter(
-        (r) => r.status === 'concluida' && !r.diffIncompleto && r.falhas.length === 0
+        (r) => r.status === 'concluida' && !r.diffIncompleto && falhasPendentes(r).length === 0
       ).length
 
       if (rodadasConcluidas < this.limiteRodadas) {
@@ -509,7 +580,11 @@ export class OrquestradorRodadas {
       }
 
       // Impasse: garante participação do segundo Revisor (Codex) se ainda não atuou nesta Rodada.
-      const jaTemSecundario = rodada.pareceres.some((p) => p.revisor === this.portas.revisorSecundario.nome)
+      // Se ele já falhou e foi coberto pela reserva, não é chamado de novo.
+      const nomeSecundario = this.portas.revisorSecundario.nome
+      const jaTemSecundario =
+        rodada.pareceres.some((p) => p.revisor === nomeSecundario) ||
+        rodada.falhas.some((f) => f.revisor === nomeSecundario && f.substituidaPor)
       if (!jaTemSecundario) {
         this.verificarAtivo()
         await this.executarRevisores(
@@ -521,12 +596,16 @@ export class OrquestradorRodadas {
           vereditosMd
         )
         this.verificarAtivo()
-        if (rodada.falhas.length > 0) {
+        if (await this.cobrirComReserva(tarefa, rodada, diff, agentsMd, vereditosMd)) {
+          return this.invalidarRodada(tarefa, rodada)
+        }
+        this.verificarAtivo()
+        if (falhasPendentes(rodada).length > 0) {
           rodada.status = 'falhou'
           tarefa.estado = 'erro_revisor'
           tarefa.atualizadaEm = this.agora().toISOString()
           await this.notificar(tarefa)
-          const detalhes = rodada.falhas.map((f) => `- ${f.revisor}: ${f.mensagem}`).join('\n')
+          const detalhes = detalharFalhas(rodada.falhas)
           return {
             tarefa: clonarTarefa(tarefa),
             textoConstrutor: [

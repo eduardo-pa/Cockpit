@@ -1,8 +1,8 @@
 # Cockpit
 
-O Cockpit reúne Claude Code, Codex e Gemini na mesma Tarefa. Você acompanha o **Construtor** no terminal, inspeciona o diff e lê os pareceres dos **Revisores** à medida que chegam. Se houver Impasse, você decide.
+O Cockpit reúne Claude Code, Codex, Gemini e um Agente local opcional na mesma Tarefa. Você acompanha o **Construtor** no terminal, inspeciona o diff e lê os pareceres dos **Revisores** à medida que chegam. Se houver Impasse, você decide.
 
-**[Baixar o Cockpit 1.0.0 para Windows x64](https://github.com/eduardo-pa/Cockpit/releases/tag/v1.0.0)**
+**[Versão publicada 1.0.0 para Windows x64](https://github.com/eduardo-pa/Cockpit/releases/tag/v1.0.0)**. A versão 1.1.0 deste código inclui o Agente local, a reserva explícita e a comparação de Revisores. Para gerar o novo instalador, consulte [Desenvolvimento](#desenvolvimento).
 
 ## Antes de instalar
 
@@ -45,19 +45,25 @@ Clique no nome do Construtor na barra inferior para definir os Papéis de cada p
 
 A opção **Sempre chamar os dois Revisores** torna toda Tarefa crítica. Trocar os Papéis reinicia a sessão e fica bloqueado durante uma Rodada ou um Impasse.
 
-### Revisor local experimental
-
-Disponível na versão de desenvolvimento. O instalador 1.0.0 ainda usa os três Agentes originais.
+### Agente local experimental
 
 1. Carregue um modelo com [saída estruturada](https://lmstudio.ai/docs/developer/openai-compat/structured-output) no LM Studio. Inicie o [servidor local](https://lmstudio.ai/docs/developer/core/server) em `127.0.0.1:1234`. O Cockpit não envia chave de API.
 2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Clique em **Consultar modelos** e escolha o identificador na lista ou digite-o no campo. A consulta não envia dados do projeto.
-3. Escolha **Agente local** como Revisor principal ou secundário e confirme o reinício da sessão.
+3. Escolha **Agente local** como Construtor ou Revisor e confirme o reinício da sessão.
 
-Confira se o serviço nessa porta é de confiança e processa os dados na própria máquina. O Construtor e o outro Revisor continuam usando seus provedores. Se o Agente local falhar, a Rodada termina sem Acordo e sem substituição automática.
+Como **Construtor**, o Agente local usa as ferramentas do [Codex CLI em modo local](https://developers.openai.com/codex/cli/reference/). Instale o CLI e use um modelo que aceite ferramentas pela [API Responses](https://lmstudio.ai/docs/developer/openai-compat/responses). O Cockpit confere o identificador no LM Studio antes de abrir ou reiniciar esse terminal. Confira a confiança na pasta e as permissões do Windows. Se o terminal estiver em modo somente leitura, conclua a configuração do sandbox antes de pedir edições.
+
+Como **Revisor**, o Agente local recebe o diff e o contexto pela API do LM Studio. Confira se o serviço nessa porta é de confiança e processa os dados na própria máquina. Os outros Agentes continuam usando seus provedores. Com um Construtor local, os dois Revisores são remotos. Acionar uma revisão envia dados para fora da máquina.
 
 A [lista do LM Studio](https://lmstudio.ai/docs/developer/openai-compat/models) pode incluir modelos que ainda precisam ser carregados. Confirme se o escolhido aceita saída estruturada antes de pedir uma revisão.
 
-Antes de voltar à versão 1.0.0, escolha outro Revisor e remova a configuração local. A versão antiga ignora Papéis com o campo novo e volta ao padrão.
+Antes de voltar à versão 1.0.0, retire o Agente local dos Papéis e remova a configuração local e a reserva. A versão antiga ignora Papéis com os campos novos e volta ao padrão.
+
+### Reserva e desempenho
+
+Com o modelo local configurado, marque **Usar … como reserva** para autorizar o quarto Agente a cobrir uma falha de Revisor por Rodada. A opção começa desmarcada. Uma reserva remota recebe o mesmo contexto e pode consumir cota. A reserva não substitui um parecer com Bloqueantes. Se houver duas falhas ou a reserva também falhar, a Rodada termina sem Acordo.
+
+Em **Limites → Desempenho dos Revisores**, compare chamadas concluídas, falhas, tempo médio, tokens e Bloqueantes em todo o Histórico do projeto atual. A contagem inclui repetições de um Bloqueante em Rodadas diferentes. O seletor de escopo do consumo não altera a comparação.
 
 ## Revisão
 
@@ -66,7 +72,7 @@ Antes de voltar à versão 1.0.0, escolha outro Revisor e remova a configuraçã
 3. Se a revisão for completa, o projeto permanecer igual e não houver Bloqueantes, há **Acordo**. Se os Bloqueantes persistirem por duas Rodadas concluídas, há **Impasse**.
 4. No Impasse, você emite o **Veredito**, gravado em `docs/vereditos.md` do projeto.
 
-Com o Claude como Construtor há chat e pedido de revisão pelo próprio Agente. Com Codex ou agy, use **Revisão manual do diff atual**, copie o parecer e cole no terminal.
+Com o Claude como Construtor há chat e pedido de revisão pelo próprio Agente. Com Codex, agy ou o Agente local, use **Revisão manual do diff atual**, copie o parecer e cole no terminal.
 
 Os termos estão no [glossário](GLOSSARY.md).
 
