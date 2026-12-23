@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('cockpit', {
   },
   papeis: {
     obter: () => ipcRenderer.invoke('papeis:obter'),
+    listarModelosLocais: () => ipcRenderer.invoke('papeis:listar-modelos-locais'),
     salvar: (papeis: unknown, confirmarReinicio: boolean) => ipcRenderer.invoke('papeis:salvar', papeis, confirmarReinicio)
   },
   consumo: {

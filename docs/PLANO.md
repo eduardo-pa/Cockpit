@@ -93,3 +93,8 @@ A versão de desenvolvimento inclui o [Agente local opcional](adr/0006-agente-lo
 - Os testes automatizados cobrem Papéis, Rodadas com Git real, persistência em SQLite e respostas HTTP simuladas, incluindo falhas sem substituição automática.
 - Em 23/12/2026, o [teste com o LM Studio](TESTES.md#revisor-local-experimental) usou `qwen/qwen2.5-coder-14b` em uma máquina com Intel Arc B580 e 24 GB de RAM. Nas duas Rodadas concluídas, o Revisor identificou como Bloqueante a subtração no lugar da soma. As revisões duraram 26,0 s e 11,3 s. Ambas receberam 443 tokens de entrada e geraram 157 e 156 tokens de saída, respectivamente.
 - Uma resposta com falha na validação do modelo e duas tentativas sem conexão terminaram sem Acordo. O teste não mediu a capacidade máxima de contexto nem a qualidade em diffs grandes.
+
+## Etapa 10 — Escolha do modelo local em Papéis
+
+- **Consultar modelos** lista os identificadores do LM Studio mediante pedido do humano. A escolha continua explícita e a digitação manual permanece disponível.
+- Os testes automatizados verificam a consulta sem dados do projeto, a seleção, o tratamento de falhas e a preservação dos Papéis. Falta conferir a lista no LM Studio real pelo [roteiro de teste](TESTES.md#revisor-local-experimental).

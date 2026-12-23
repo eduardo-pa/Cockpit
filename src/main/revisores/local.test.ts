@@ -8,7 +8,7 @@ import { parsearSaidaLocal, SCHEMA_PARECER_REVISOR } from '../../domain/revisor'
 import { criarOrquestradorSessao } from '../orquestrador-sessao'
 import { abrirRepositorioSqlite, registrarConsumoParecer } from '../repositorio'
 import { inicializarGit } from './git-diff'
-import { criarRevisorLocal } from './local'
+import { criarRevisorLocal, listarModelosLocais } from './local'
 
 const modelo = 'org/codigo'
 const parecer = { semBloqueantes: true, resumo: 'Sem problemas.', bloqueantes: [], sugestoes: [] }
@@ -33,6 +33,38 @@ afterEach(async () => {
   servidor.closeAllConnections()
   await new Promise<void>((resolve) => servidor!.close(() => resolve()))
   servidor = undefined
+})
+
+describe('consulta de modelos locais', () => {
+  it('faz GET sem enviar contexto e devolve apenas identificadores válidos e únicos', async () => {
+    let destino = ''
+    let corpo = ''
+    const porta = await iniciar((req, res) => {
+      destino = `${req.method} ${req.url}`
+      req.on('data', (parte: Buffer) => { corpo += parte.toString() })
+      req.on('end', () => res.end(JSON.stringify({
+        data: [
+          { id: 'qwen/qwen2.5-coder-14b', extra: 'ignorado' }, { id: 'a' }, { id: 'a' },
+          null, {}, { id: 123 }, { id: 'https://servidor' }, { id: 'x'.repeat(201) }
+        ]
+      })))
+    })
+    expect(await listarModelosLocais(porta)).toEqual(['a', 'qwen/qwen2.5-coder-14b'])
+    expect(destino).toBe('GET /v1/models')
+    expect(corpo).toBe('')
+  })
+
+  it('distingue lista vazia, respostas inválidas e redirecionamento', async () => {
+    const respostas = ['{"data":[]}', 'dados sensíveis', '{"data":1}', '{"error":"falha","data":[]}']
+    const porta = await iniciar((_req, res) => {
+      const corpo = respostas.shift()
+      if (!corpo) res.writeHead(302, { Location: '/outra' })
+      res.end(corpo)
+    })
+    expect(await listarModelosLocais(porta)).toEqual([])
+    for (let i = 0; i < 3; i++) await expect(listarModelosLocais(porta)).rejects.toThrow('Lista de modelos inválida.')
+    await expect(listarModelosLocais(porta)).rejects.toThrow(/HTTP 302/)
+  })
 })
 
 describe('Revisor local por HTTP', () => {

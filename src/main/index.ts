@@ -18,6 +18,7 @@ import { criarOrquestradorSessao, type OrquestradorSessao } from './orquestrador
 import { pastaDoRegistro } from './registro-sessao'
 import { abrirRepositorioSqlite, registrarConsumoParecer, type RepositorioCockpit } from './repositorio'
 import { inicializarGit, obterDiffProjeto, obterInfoProjeto } from './revisores/git-diff'
+import { listarModelosLocais } from './revisores/local'
 import { prepararTerminalClaude, type TerminalClaude } from './terminal'
 import { validarPastaProjeto } from './validar-pasta'
 
@@ -378,6 +379,11 @@ function registrarHandlersIpc(
   limparERegistrar('papeis:obter', (e) => {
     if (!validar(e) || !sessaoAtiva) return undefined
     return { papeis: sessaoAtiva.papeis, ocupado: sessaoAtiva.orquestrador.ocupado() }
+  })
+
+  limparERegistrar('papeis:listar-modelos-locais', async (e) => {
+    if (!validar(e) || !sessaoAtiva) throw new Error('Sessão indisponível ou não autorizada.')
+    return listarModelosLocais()
   })
 
   limparERegistrar('papeis:salvar', async (e, bruto: unknown, confirmarReinicio: unknown) => {

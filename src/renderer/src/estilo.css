@@ -295,6 +295,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, [role='separato
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6); font-size: 13px;
 }
 .papeis-grade { display: flex; flex-direction: column; gap: 10px; }
+.papeis-grade select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .papeis-funcao { display: flex; align-items: center; gap: 7px; }
 .papeis-projeto label.papeis-ambos { flex-direction: row; align-items: center; gap: 8px; }
 

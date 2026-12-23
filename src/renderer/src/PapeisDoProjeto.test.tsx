@@ -5,11 +5,51 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PAPEIS_PADRAO } from '../../domain/papeis'
 import { PapeisDoProjeto } from './PapeisDoProjeto'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const botao = (nome: RegExp): HTMLButtonElement => screen.getByRole('button', { name: nome })
 
 describe('PapeisDoProjeto', () => {
+  it('só consulta sob demanda e mantém o modelo e os Papéis até uma escolha explícita', async () => {
+    const listarModelosLocais = vi.fn().mockResolvedValue(['qwen/codigo', 'outro'])
+    vi.stubGlobal('cockpit', { papeis: { listarModelosLocais } })
+    const aoAplicar = vi.fn().mockResolvedValue({ ok: true })
+    const configurado = { ...PAPEIS_PADRAO, modeloLocal: 'anterior' }
+    render(<PapeisDoProjeto papeis={configurado} ocupado={false} aoAplicar={aoAplicar} aoFechar={() => {}} />)
+    const user = userEvent.setup()
+    expect(listarModelosLocais).not.toHaveBeenCalled()
+    await user.click(botao(/Consultar modelos/))
+    expect(listarModelosLocais).toHaveBeenCalledExactlyOnceWith()
+    const campo = screen.getByLabelText(/Identificador do modelo local/) as HTMLInputElement
+    expect(campo.value).toBe('anterior')
+    expect(botao(/Aplicar papéis/).disabled).toBe(true)
+    await user.selectOptions(await screen.findByLabelText(/Modelos no LM Studio/), 'qwen/codigo')
+    expect(campo.value).toBe('qwen/codigo')
+    expect(aoAplicar).not.toHaveBeenCalled()
+    await user.click(botao(/Aplicar papéis/))
+    await user.click(botao(/Confirmar e reiniciar/))
+    expect(aoAplicar).toHaveBeenCalledWith({ ...PAPEIS_PADRAO, modeloLocal: 'qwen/codigo' })
+  })
+
+  it('permite tentar de novo ou digitar o identificador se a consulta falhar ou vier vazia', async () => {
+    const listarModelosLocais = vi.fn().mockRejectedValueOnce(new Error('falha')).mockResolvedValueOnce([])
+    vi.stubGlobal('cockpit', { papeis: { listarModelosLocais } })
+    render(<PapeisDoProjeto papeis={PAPEIS_PADRAO} ocupado={false} aoAplicar={vi.fn()} aoFechar={() => {}} />)
+    const user = userEvent.setup()
+    await user.click(screen.getByLabelText(/Configurar Agente local/))
+    expect(listarModelosLocais).not.toHaveBeenCalled()
+    await user.click(botao(/Consultar modelos/))
+    expect((await screen.findByRole('alert')).textContent).toContain('127.0.0.1:1234')
+    await user.click(botao(/Consultar modelos/))
+    expect(await screen.findByText(/Nenhum identificador/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.type(screen.getByLabelText(/Identificador do modelo local/), 'manual')
+    expect(botao(/Aplicar papéis/).disabled).toBe(false)
+  })
+
   it('libera o Agente local só para revisão após configurar e exige atribuição explícita', async () => {
     const aoAplicar = vi.fn().mockResolvedValue({ ok: true })
     render(<PapeisDoProjeto papeis={PAPEIS_PADRAO} ocupado={false} aoAplicar={aoAplicar} aoFechar={() => {}} />)

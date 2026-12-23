@@ -50,10 +50,12 @@ A opção **Sempre chamar os dois Revisores** torna toda Tarefa crítica. Trocar
 Disponível na versão de desenvolvimento. O instalador 1.0.0 ainda usa os três Agentes originais.
 
 1. Carregue um modelo com [saída estruturada](https://lmstudio.ai/docs/developer/openai-compat/structured-output) no LM Studio. Inicie o [servidor local](https://lmstudio.ai/docs/developer/core/server) em `127.0.0.1:1234`. O Cockpit não envia chave de API.
-2. Em **Papéis**, marque **Configurar Agente local (LM Studio)** e copie o identificador exato do modelo para o campo.
+2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Clique em **Consultar modelos** e escolha o identificador na lista ou digite-o no campo. A consulta não envia dados do projeto.
 3. Escolha **Agente local** como Revisor principal ou secundário e confirme o reinício da sessão.
 
 Confira se o serviço nessa porta é de confiança e processa os dados na própria máquina. O Construtor e o outro Revisor continuam usando seus provedores. Se o Agente local falhar, a Rodada termina sem Acordo e sem substituição automática.
+
+A [lista do LM Studio](https://lmstudio.ai/docs/developer/openai-compat/models) pode incluir modelos que ainda precisam ser carregados. Confirme se o escolhido aceita saída estruturada antes de pedir uma revisão.
 
 Antes de voltar à versão 1.0.0, escolha outro Revisor e remova a configuração local. A versão antiga ignora Papéis com o campo novo e volta ao padrão.
 

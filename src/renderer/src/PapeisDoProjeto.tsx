@@ -14,6 +14,53 @@ import {
 
 const FUNCOES: FuncaoAgente[] = ['construtor', 'revisorPrincipal', 'revisorSecundario']
 
+/** Desmontar ao desmarcar a opção descarta inclusive consultas que ainda estão em andamento. */
+function ConsultaModelos({ modelo, aoEscolher, aplicando }: {
+  modelo: string
+  aoEscolher: (id: string) => void
+  aplicando: boolean
+}): React.JSX.Element {
+  const [consulta, setConsulta] = useState<'inicial' | 'buscando' | 'falhou' | string[]>('inicial')
+  const buscar = async (): Promise<void> => {
+    setConsulta('buscando')
+    try {
+      setConsulta(await window.cockpit.papeis.listarModelosLocais())
+    } catch {
+      setConsulta('falhou')
+    }
+  }
+  return (
+    <>
+      <div className="papeis-acoes">
+        <button className="btn-pequeno" disabled={aplicando || consulta === 'buscando'} onClick={() => void buscar()}>
+          {consulta === 'buscando' ? 'Consultando…' : 'Consultar modelos'}
+        </button>
+        <span className="papeis-aviso">Consulta o LM Studio sem enviar o projeto.</span>
+      </div>
+      {consulta === 'falhou' && (
+        <p role="alert" className="papeis-erro">
+          Não foi possível listar os modelos. Confira se o servidor do LM Studio está ativo em 127.0.0.1:1234 e tente de novo.
+        </p>
+      )}
+      {Array.isArray(consulta) && (consulta.length === 0 ? (
+        <p role="status" className="papeis-aviso">Nenhum identificador disponível. Carregue um modelo e consulte de novo.</p>
+      ) : (
+        <label>
+          Modelos no LM Studio
+          <select
+            disabled={aplicando}
+            value={consulta.includes(modelo) ? modelo : ''}
+            onChange={(e) => aoEscolher(e.target.value)}
+          >
+            <option value="" disabled>Escolha um modelo para preencher o identificador</option>
+            {consulta.map((id) => <option key={id} value={id}>{id}</option>)}
+          </select>
+        </label>
+      ))}
+    </>
+  )
+}
+
 /** Aplicar os Papéis exige confirmação porque reinicia a sessão do projeto. */
 export function PapeisDoProjeto({
   papeis,
@@ -132,8 +179,13 @@ export function PapeisDoProjeto({
         />
         Configurar Agente local (LM Studio)
       </label>
-      {configurandoLocal && (
+      {rascunho.modeloLocal !== undefined && (
         <div className="papeis-grade">
+          <ConsultaModelos
+            modelo={rascunho.modeloLocal}
+            aoEscolher={(modeloLocal) => editar({ ...rascunho, modeloLocal })}
+            aplicando={aplicando}
+          />
           <label>
             Identificador do modelo local
             <input
@@ -150,7 +202,7 @@ export function PapeisDoProjeto({
           </label>
           <p id="orientacao-local" className="papeis-aviso">
             {!modeloLocalValido(rascunho.modeloLocal)
-              ? 'Copie o identificador do LM Studio, sem espaços ou URL.'
+              ? 'Escolha um modelo na consulta ou digite o identificador sem espaços ou URL.'
               : usaLocal
                 ? 'Para remover a configuração, primeiro escolha outro Revisor no lugar do Agente local.'
                 : 'Escolha Agente local em um dos campos de Revisor acima para usá-lo.'}

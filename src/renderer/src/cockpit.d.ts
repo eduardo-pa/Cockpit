@@ -52,6 +52,7 @@ declare global {
         manual(titulo: string, resumo: string): Promise<{ ok: boolean; texto?: string; motivo?: string }>
       }
       papeis: {
+        listarModelosLocais(): Promise<string[]>
         obter(): Promise<{ papeis: Papeis; ocupado: boolean } | undefined>
         salvar(papeis: Papeis, confirmarReinicio: boolean): Promise<{ ok: boolean; motivo?: string }>
       }

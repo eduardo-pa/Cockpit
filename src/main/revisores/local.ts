@@ -10,16 +10,17 @@ import {
 const MAX_RESPOSTA = 1024 * 1024
 
 /** Conexão direta, sem proxy, redirecionamento ou endereço recebido do projeto. */
-function enviar(corpo: string, porta: number, sinal: AbortSignal): Promise<string> {
+function solicitar(porta: number, sinal: AbortSignal, corpo?: string): Promise<string> {
+  const consulta = corpo === undefined
   return new Promise((resolve, reject) => {
     const falha = (): void => reject(new Error(`Confira o servidor local em 127.0.0.1:${porta} e o modelo escolhido.`))
     const req = request({
       hostname: '127.0.0.1',
       port: porta,
-      path: '/v1/chat/completions',
-      method: 'POST',
+      path: consulta ? '/v1/models' : '/v1/chat/completions',
+      method: consulta ? 'GET' : 'POST',
       agent: false,
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(corpo) },
+      headers: consulta ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(corpo) },
       signal: sinal
     }, (res) => {
       res.on('error', falha)
@@ -46,6 +47,28 @@ function enviar(corpo: string, porta: number, sinal: AbortSignal): Promise<strin
   })
 }
 
+/** Só os identificadores válidos atravessam o preload. A consulta não recebe dados do projeto. */
+export async function listarModelosLocais(porta = 1234): Promise<string[]> {
+  const bruto = await solicitar(porta, AbortSignal.timeout(5000))
+  let resposta: unknown
+  try {
+    resposta = JSON.parse(bruto)
+  } catch {
+    throw new Error('Lista de modelos inválida.')
+  }
+  if (typeof resposta !== 'object' || resposta === null || 'error' in resposta ||
+      !('data' in resposta) || !Array.isArray(resposta.data)) {
+    throw new Error('Lista de modelos inválida.')
+  }
+  const modelos = new Set<string>()
+  for (const item of resposta.data as unknown[]) {
+    if (typeof item === 'object' && item !== null && 'id' in item && modeloLocalValido(item.id)) {
+      modelos.add(item.id)
+    }
+  }
+  return [...modelos].sort()
+}
+
 /** A porta alternativa permite testar com um servidor efêmero. O Cockpit usa sempre a porta 1234. */
 export function criarRevisorLocal(modelo: string | undefined, porta = 1234): RevisorPort {
   return {
@@ -64,7 +87,7 @@ export function criarRevisorLocal(modelo: string | undefined, porta = 1234): Rev
       const prazo = AbortSignal.timeout(opcoes.timeoutMs ?? 180_000)
       const sinal = opcoes.sinal ? AbortSignal.any([opcoes.sinal, prazo]) : prazo
       try {
-        const resposta = await enviar(corpo, porta, sinal)
+        const resposta = await solicitar(porta, sinal, corpo)
         return parsearSaidaLocal(resposta, modelo)
       } catch (erro) {
         if (opcoes.sinal?.aborted) throw new Error('Revisão local cancelada.')
