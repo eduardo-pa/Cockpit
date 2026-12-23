@@ -10,8 +10,8 @@ import type { Tarefa } from '../domain/rodadas'
 export interface RepositorioCockpit {
   salvarTarefa(projeto: string, tarefa: Tarefa): void
   listarTarefas(projeto: string): Tarefa[]
-  /** Papéis do projeto; volta ao padrão se não houver registro ou se ele estiver inválido. */
-  lerPapeis(projeto: string): Papeis
+  /** Só projetos sem registro recebem o padrão. Registro inválido exige escolha humana. */
+  lerPapeis(projeto: string): Papeis | undefined
   salvarPapeis(projeto: string, papeis: Papeis): void
   registrarConsumo(registro: RegistroConsumo): void
   registrarConsumos(registros: RegistroConsumo[]): void
@@ -92,7 +92,12 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
   // `lower()` do SQLite só cobre ASCII; a comparação fica em JS.
   db.function('chave_pasta', { deterministic: true }, (caminho) => chavePasta(String(caminho)))
 
-  const stmtLerPapeis = db.prepare('SELECT dados_json FROM papeis WHERE projeto = ?')
+  const stmtLerPapeis = db.prepare(`
+    SELECT projeto, dados_json FROM papeis WHERE chave_pasta(projeto) = ?
+    ORDER BY projeto = ? DESC LIMIT 1
+  `)
+  const buscarPapeis = (projeto: string) =>
+    stmtLerPapeis.get(chavePasta(projeto), projeto) as { projeto: string; dados_json: string } | undefined
   const stmtSalvarPapeis = db.prepare(`
     INSERT INTO papeis (projeto, dados_json) VALUES (?, ?)
     ON CONFLICT(projeto) DO UPDATE SET dados_json = excluded.dados_json
@@ -179,18 +184,18 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
       return tarefas
     },
     lerPapeis(projeto) {
-      const linha = stmtLerPapeis.get(projeto) as { dados_json: string } | undefined
+      const linha = buscarPapeis(projeto)
       if (!linha) return PAPEIS_PADRAO
       try {
-        return validarPapeis(JSON.parse(linha.dados_json)) ?? PAPEIS_PADRAO
+        return validarPapeis(JSON.parse(linha.dados_json))
       } catch {
-        return PAPEIS_PADRAO
+        return undefined
       }
     },
     salvarPapeis(projeto, papeis) {
       const validos = validarPapeis(papeis)
       if (!validos) throw new Error('Papéis inválidos.')
-      stmtSalvarPapeis.run(projeto, JSON.stringify(validos))
+      stmtSalvarPapeis.run(buscarPapeis(projeto)?.projeto ?? projeto, JSON.stringify(validos))
     },
     registrarConsumo(r) {
       gravarUm(r)

@@ -161,6 +161,16 @@ Sem alterações, a revisão responde que não há nenhuma mudança.
 3. Abra o Diff ou um arquivo durante a revisão. Um parecer parcial deve manter sua escolha. Clique na Rodada na barra de baixo para voltar. Um Impasse ou uma falha que exige sua atenção abre **Revisões**.
 4. Confira no **Histórico** se as durações finais permanecem iguais. Uma revisão interrompida em outra sessão não deve ter cronômetro ativo. Rodadas anteriores ao recurso continuam legíveis, sem duração.
 
+### Revisor local experimental
+
+Use a versão de desenvolvimento e o projeto temporário da seção 3. A versão 1.0.0 não reconhece a configuração local.
+
+1. Inicie o servidor do LM Studio em `127.0.0.1:1234` com um modelo local que aceite JSON Schema. Registre o identificador, o hardware e o tamanho do contexto.
+2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Cole o identificador do modelo e confira se **Agente local** aparece só nas opções de Revisor. Escolha o Papel principal, deixe **Sempre chamar os dois Revisores** desmarcado e confirme a troca.
+3. Peça revisão manual com a Tarefa “Somar dois números”. Confira o parecer, a duração, o Histórico e o consumo, se informado. Troque `a + b` por `a - b`, prepare o arquivo e repita. Registre se o Revisor apontou o Bloqueante.
+4. Pare o servidor e peça outra revisão comum. Confira a falha da Rodada, sem Acordo e sem chamada de outro Revisor. Reabra o projeto e confira se o Papel e o identificador foram preservados.
+5. Para remover, escolha outro Revisor no lugar do Agente local, desmarque a configuração e confirme. Faça isso antes de voltar à versão 1.0.0.
+
 ## 10. Segurança, limites e consumo
 
 - O Claude abre sem carregar settings pessoais, do projeto ou locais, que poderiam injetar chave de API ou outro provedor.
@@ -172,7 +182,7 @@ Sem alterações, a revisão responde que não há nenhuma mudança.
 - Cobertura: o que o Cockpit observa do Claude como Construtor (estimativa) e o uso informado nas revisões. Ficam de fora o terminal do Codex ou agy como Construtor e o uso feito fora do Cockpit.
 - Um caminho relativo em `COCKPIT_PROJETO` é convertido em absoluto, e essa é a chave de consumo, Histórico e Papéis. Registros antigos gravados com caminho relativo são ambíguos e não são migrados: o consumo deles aparece só em **Todos**, e o Histórico e os Papéis gravados assim não aparecem na pasta absoluta.
 - Uso exibido pelo Codex ou agy não prova plano pago nem ausência de cobrança extra. Confira no site do provedor.
-- Cada Rodada chama um CLI de verdade e gasta cota. Teste com diffs pequenos.
+- Rodadas com Revisores remotos consomem cota. Teste com diffs pequenos.
 
 ## 11. Fechar o Cockpit
 

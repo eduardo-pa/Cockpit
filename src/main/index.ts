@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { extrairConsumoClaude, inicioDiaHoje, inicioJanelaSeteDias, montarResumoConsumo } from '../domain/consumo'
-import { ROTULO_AGENTE, mesmosPapeis, validarPapeis, type Papeis } from '../domain/papeis'
+import { PAPEIS_PADRAO, ROTULO_AGENTE, mesmosPapeis, validarPapeis, type Papeis } from '../domain/papeis'
 import { construirPromptConstrutor } from '../domain/prompt-construtor'
 import { lerArquivoProjeto, listarEntradaPasta } from './arquivos-projeto'
 import { prepararAgente } from './assinaturas'
@@ -140,7 +140,20 @@ async function iniciarSessao(
   const web = janela.webContents
   const repo = repositorio
   if (!repo) throw new Error('Repositório local não inicializado.')
-  const papeis = papeisEscolhidos ?? repo.lerPapeis(pastaProjeto)
+  let papeis = papeisEscolhidos ?? repo.lerPapeis(pastaProjeto)
+  if (!papeis) {
+    const resposta = dialog.showMessageBoxSync(janela, {
+      type: 'warning',
+      message: 'Os Papéis salvos para este projeto são inválidos.',
+      detail: `${pastaProjeto}\n\nRestaurar o padrão usa Claude Code como Construtor e Codex e Gemini como Revisores. As revisões enviam o diff e o contexto a esses provedores.`,
+      buttons: ['Cancelar', 'Restaurar Papéis padrão'],
+      defaultId: 0,
+      cancelId: 0
+    })
+    if (resposta !== 1 || sessaoAtiva?.orquestrador.ocupado()) return false
+    papeis = PAPEIS_PADRAO
+    repo.salvarPapeis(pastaProjeto, papeis)
+  }
 
   const geracao = ++geracaoSessao
   encerrarSessao()
@@ -468,7 +481,10 @@ async function criarJanela(): Promise<void> {
     abrirFora(url)
   })
 
-  await iniciarSessao(janela, pastaProjeto, validar)
+  if (!(await iniciarSessao(janela, pastaProjeto, validar))) {
+    janela.close()
+    return
+  }
   registrarHandlersIpc(janela, validar)
 
   if (urlDev) {

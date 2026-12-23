@@ -1,8 +1,8 @@
-# Agente local opcional (futuro)
+# Agente local opcional
 
-Status: proposto. Nada implementado; o runtime e o modelo não foram escolhidos.
+Implementação experimental na versão de desenvolvimento. A [etapa 9](../PLANO.md#etapa-9--agente-local-opcional) registra a validação com um modelo real.
 
-O humano pretende rodar um modelo local. Quando isso acontecer, ele entra como mais um Agente opcional, começando apenas no papel de Revisor, por um adaptador que implementa `RevisorPort`.
+O adaptador `RevisorPort` do Agente local usa o [servidor local do LM Studio](https://lmstudio.ai/docs/developer/core/server) e sua [saída estruturada por JSON Schema](https://lmstudio.ai/docs/developer/openai-compat/structured-output). Essa escolha permite usar o schema dos Revisores sem acoplar o Cockpit ao carregamento do modelo ou ao hardware. O humano escolhe o modelo e inicia o servidor.
 
 ## Diretrizes
 
@@ -12,10 +12,14 @@ O humano pretende rodar um modelo local. Quando isso acontecer, ele entra como m
 - **Mesmas garantias dos outros Revisores.** O Parecer segue o mesmo schema (resposta inválida não vale como Acordo), o contexto passa pelo mesmo saneamento de credenciais e o processo principal é o único que chama o modelo.
 - **Local não significa confiável.** Modelo pequeno pode deixar passar Bloqueantes; o humano decide se ele basta como Revisor.
 
-## Em aberto
+## Funcionamento
 
-Runtime, modelo, forma de chamada (CLI ou servidor local) e requisitos de hardware. Um Agente local como Construtor exigiria uma ferramenta que trabalhe no projeto, não só um modelo, e um novo ADR.
+O identificador fica em `modeloLocal` junto aos Papéis do projeto no SQLite. As seis combinações originais continuam disponíveis. Depois da configuração, há outras doze combinações com o Agente local como Revisor principal ou secundário. Atribuir um Papel e alterar o identificador seguem a mesma confirmação de reinício da sessão. Se o registro estiver inválido, voltar ao padrão exige confirmação.
+
+O processo principal faz um único POST para `http://127.0.0.1:1234/v1/chat/completions`, sem autenticação, proxy ou redirecionamento. O Cockpit não consulta o servidor ao abrir o projeto. Não há ferramentas disponíveis para o Agente local. A resposta deve identificar o modelo escolhido, indicar conclusão normal e conter um parecer válido. O limite é de três minutos e 1 MiB de resposta. O consumo informado entra na aba Limites.
 
 ## Consequências
 
-Até a escolha do runtime não há código, configuração nem item na interface. Na implementação, `NomeAgente`, a validação de Papéis e a escolha de Papéis no Cockpit precisarão aceitar o novo Agente.
+O endereço restringe o destino da conexão do Cockpit. Cabe ao humano verificar qual serviço escuta nessa porta e se ele processa o contexto na própria máquina. O Construtor e o outro Revisor mantêm suas integrações externas.
+
+A capacidade de contexto e a qualidade da revisão em Tarefas maiores ainda precisam ser avaliadas. Um Agente local como Construtor exigiria uma ferramenta que trabalhe no projeto e um novo ADR.

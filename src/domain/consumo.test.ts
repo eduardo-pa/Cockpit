@@ -36,6 +36,19 @@ describe('montarResumoConsumo', () => {
     expect(resumo).not.toHaveProperty('projeto')
     expect(resumo).not.toHaveProperty('porAgenteProjeto')
   })
+
+  it('mostra o Agente local apenas onde houve consumo na semana', () => {
+    const agora = new Date(2026, 11, 22, 15)
+    const resumo = montarResumoConsumo([{ ...linha, agente: 'local' }], agora, { projeto: 'A', linhas: [] })
+    expect(resumo.porAgente.at(-1)).toMatchObject({ agente: 'local', semana: { total: 9 } })
+    expect(resumo.porAgenteProjeto?.some((a) => a.agente === 'local')).toBe(false)
+    const registro: RegistroConsumo = {
+      id: '1', agente: 'local', projeto: 'B', tokensEntrada: 4, tokensSaida: 5, tokensTotal: 9,
+      estimativa: false, criadoEm: agora.toISOString()
+    }
+    expect(resumirConsumo([registro], agora).porAgente.at(-1)).toMatchObject({ agente: 'local', hoje: { total: 9 } })
+    expect(resumirConsumo([registro], new Date(2027, 0, 3)).porAgente).toHaveLength(3)
+  })
 })
 
 describe('períodos locais', () => {

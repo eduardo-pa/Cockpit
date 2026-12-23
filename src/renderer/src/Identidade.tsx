@@ -163,6 +163,12 @@ export function SimboloAgente({ agente, tamanho = 19, className }: PropsVetor & 
       className={className}
       aria-hidden="true"
     >
+      {agente === 'local' && (
+        <g stroke="#68cdb6" strokeWidth="1.7">
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M8 21h8M12 17v4M7 9l2 2-2 2M12 13h4" />
+        </g>
+      )}
       {agente === 'claude' && (
         <path
           stroke="#d97745"

@@ -32,7 +32,7 @@ export const ROTULO_ESTADO: Record<Tarefa['estado'], string> = {
   erro_revisor: 'Atenção'
 }
 
-const NOME_CURTO: Record<NomeAgente, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini' }
+const NOME_CURTO: Record<NomeAgente, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini', local: 'Local' }
 
 const ABAS = [
   { id: 'arquivos', rotulo: 'Arquivos', icone: 'arquivo' },

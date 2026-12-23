@@ -275,11 +275,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, [role='separato
 .manual-externo { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--borda); }
 .manual-externo .revisao-corpo { max-height: 34vh; padding-top: 8px; }
 .revisao-corpo label, .papeis-projeto label { display: flex; flex-direction: column; gap: 4px; }
-.revisao-corpo input, .revisao-corpo textarea, .papeis-projeto select, .veredito-form textarea {
+.revisao-corpo input, .revisao-corpo textarea, .papeis-projeto select, .papeis-projeto input[type=text], .veredito-form textarea {
   background: var(--fundo-fundo); color: var(--texto); border: 1px solid #3a3f47;
   border-radius: var(--raio); padding: 6px 9px; font: inherit; font-size: 13px;
 }
-.revisao-corpo input:focus, .revisao-corpo textarea:focus, .papeis-projeto select:focus, .veredito-form textarea:focus {
+.revisao-corpo input:focus, .revisao-corpo textarea:focus, .papeis-projeto select:focus, .papeis-projeto input[type=text]:focus, .veredito-form textarea:focus {
   outline: none; border-color: var(--acento);
 }
 .revisao-retorno textarea { width: 100%; font: 12px var(--mono); margin-top: 6px; }
@@ -288,7 +288,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, [role='separato
 .papeis-erro { margin: 0; color: var(--erro); font-size: 12.5px; }
 
 /* Diálogo de Papéis */
-.modal-fundo { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgba(4, 5, 6, 0.66); }
+.modal-fundo { position: fixed; inset: 0; z-index: 20; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: 20px; background: rgba(4, 5, 6, 0.66); }
 .papeis-projeto {
   width: min(520px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
   padding: 16px 18px; background: var(--painel); border: 1px solid var(--borda); border-radius: 10px;

@@ -1,6 +1,7 @@
 import { MARCA_REDIGIDO, sanitizarDiff, sanitizarTexto } from './protecao-credenciais'
 
-export type NomeAgente = 'claude' | 'agy' | 'codex'
+export type NomeConstrutor = 'claude' | 'agy' | 'codex'
+export type NomeAgente = NomeConstrutor | 'local'
 export type NomeRevisor = NomeAgente
 
 export interface Achado {
@@ -181,13 +182,23 @@ function extrairJson(bruto: string): string {
   return aparado
 }
 
-function normalizarAchados(valor: unknown, campo: string, revisor: NomeRevisor): Achado[] {
+function camposExatos(objeto: Record<string, unknown>, campos: readonly string[]): boolean {
+  return Object.keys(objeto).length === campos.length && campos.every((chave) => Object.hasOwn(objeto, chave))
+}
+
+function normalizarAchados(valor: unknown, campo: 'bloqueantes' | 'sugestoes', revisor: NomeRevisor): Achado[] {
   if (!Array.isArray(valor)) {
     throw new ErroRespostaRevisor(revisor, `campo "${campo}" precisa ser uma lista`)
   }
   return valor.map((item, idx) => {
     if (!ehObjeto(item)) {
       throw new ErroRespostaRevisor(revisor, `item ${idx} de "${campo}" não é um objeto`)
+    }
+    if (revisor === 'local' && (
+      !camposExatos(item, SCHEMA_PARECER_REVISOR.properties[campo].items.required) ||
+      typeof item['arquivo'] !== 'string' || !Number.isSafeInteger(item['linha'])
+    )) {
+      throw new ErroRespostaRevisor(revisor, `item ${idx} de "${campo}" fora do schema`)
     }
     const titulo = item['titulo']
     const detalhe = item['detalhe']
@@ -209,7 +220,7 @@ function normalizarAchados(valor: unknown, campo: string, revisor: NomeRevisor):
 }
 
 export function parsearParecerRevisor(revisor: NomeRevisor, texto: string, uso?: UsoTokens): ParecerRevisor {
-  const limpo = extrairJson(texto)
+  const limpo = revisor === 'local' ? texto.trim() : extrairJson(texto)
   if (!limpo) throw new ErroRespostaRevisor(revisor, 'texto vazio')
 
   let parsed: unknown
@@ -233,6 +244,11 @@ export function parsearParecerRevisor(revisor: NomeRevisor, texto: string, uso?:
 
   const bloqueantes = normalizarAchados(parsed['bloqueantes'], 'bloqueantes', revisor)
   const sugestoes = normalizarAchados(parsed['sugestoes'], 'sugestoes', revisor)
+  if (revisor === 'local' && (
+    !camposExatos(parsed, SCHEMA_PARECER_REVISOR.required) || parsed['semBloqueantes'] !== (bloqueantes.length === 0)
+  )) {
+    throw new ErroRespostaRevisor(revisor, 'parecer fora do schema ou contraditório')
+  }
 
   // Invariante de segurança: qualquer Bloqueante impede Acordo mesmo se o JSON vier contraditório.
   const semBloqueantes = bloqueantes.length === 0 && parsed['semBloqueantes'] === true
@@ -339,6 +355,43 @@ export function parsearSaidaCodexJsonl(stdout: string): { texto: string; uso?: U
     texto: textoFinal,
     ...(temUso ? { uso: { entrada, saida, total: entrada + saida, estimativa: false } } : {})
   }
+}
+
+export function parsearSaidaLocal(bruto: string, modelo: string): ParecerRevisor {
+  let resposta: unknown
+  try {
+    resposta = JSON.parse(bruto)
+  } catch {
+    throw new ErroRespostaRevisor('local', 'o servidor não devolveu JSON')
+  }
+  if (!ehObjeto(resposta) || resposta['error'] || resposta['model'] !== modelo) {
+    throw new ErroRespostaRevisor('local', 'confira o identificador do modelo e o servidor local')
+  }
+  const escolhas = resposta['choices']
+  const escolha: unknown = Array.isArray(escolhas) && escolhas.length === 1 ? escolhas[0] : undefined
+  if (!ehObjeto(escolha) || escolha['finish_reason'] !== 'stop') {
+    throw new ErroRespostaRevisor('local', 'geração incompleta ou interrompida')
+  }
+  const mensagem = escolha['message']
+  if (!ehObjeto(mensagem) || mensagem['role'] !== 'assistant' || mensagem['refusal'] ||
+      typeof mensagem['content'] !== 'string') {
+    throw new ErroRespostaRevisor('local', 'o servidor não devolveu um parecer final')
+  }
+  const chamadas = mensagem['tool_calls']
+  if (mensagem['function_call'] || (chamadas != null && (!Array.isArray(chamadas) || chamadas.length > 0))) {
+    throw new ErroRespostaRevisor('local', 'o parecer contém uma chamada de ferramenta')
+  }
+  const u = resposta['usage']
+  let uso: UsoTokens | undefined
+  if (ehObjeto(u)) {
+    const entrada = u['prompt_tokens']
+    const saida = u['completion_tokens']
+    if (typeof entrada === 'number' && entrada >= 0 && Number.isSafeInteger(entrada) &&
+        typeof saida === 'number' && saida >= 0 && Number.isSafeInteger(saida) && Number.isSafeInteger(entrada + saida)) {
+      uso = { entrada, saida, total: entrada + saida, estimativa: false }
+    }
+  }
+  return parsearParecerRevisor('local', mensagem['content'], uso)
 }
 
 export function parsearSaidaClaudeJson(stdout: string): { texto: string; uso?: UsoTokens } {

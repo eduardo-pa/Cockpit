@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { PAPEIS_PADRAO } from '../domain/papeis'
+import * as local from './revisores/local'
 import type { NomeAgente, RevisorPort } from '../domain/revisor'
 import { criarOrquestradorSessao } from './orquestrador-sessao'
 
@@ -23,6 +25,35 @@ function revisor(nome: NomeAgente, chamadas: string[], liberar?: Promise<void>):
 }
 
 describe('orquestrador-sessao com papéis', () => {
+  it('não usa o Agente local só por estar configurado e não troca um Revisor que falhou', async () => {
+    const chamadas: string[] = []
+    const configurado = { ...PAPEIS_PADRAO, modeloLocal: 'org/codigo' }
+    const opcoes = {
+      pastaProjeto: 'E:\\x', obterDiff: diff, obterIdentificacao: async () => 'h1',
+      revisorSecundario: revisor('agy', chamadas)
+    }
+    const criar = vi.spyOn(local, 'criarRevisorLocal').mockReturnValue({
+      nome: 'local',
+      revisar: async () => { throw new Error('Servidor local indisponível.') }
+    })
+    try {
+      const semLocal = criarOrquestradorSessao({ ...opcoes, papeis: configurado })
+      expect(criar).not.toHaveBeenCalled()
+      semLocal.encerrar()
+      const sessao = criarOrquestradorSessao({
+        ...opcoes, papeis: { ...configurado, revisorPrincipal: 'local' }
+      })
+      expect(criar).toHaveBeenCalledWith('org/codigo')
+      const texto = await sessao.pedirRevisao({ tarefa: 'T', resumo_mudanca: 'R' })
+      expect(texto).toContain('Servidor local indisponível')
+      expect(sessao.obterTarefaAtiva()?.estado).toBe('erro_revisor')
+      expect(chamadas).toEqual([])
+      sessao.encerrar()
+    } finally {
+      criar.mockRestore()
+    }
+  })
+
   it('sempreAmbos chama os dois Revisores mesmo sem tarefa_critica; sem ele só o principal', async () => {
     for (const sempreAmbos of [false, true]) {
       const chamadas: string[] = []

@@ -111,17 +111,9 @@ export interface LinhaAgregadaConsumo {
   semanaChamadas: number
 }
 
-/**
- * Monta o `ResumoConsumo` a partir de linhas já agregadas em SQL (S04),
- * garantindo presença dos 3 Agentes e marcando o Claude como estimativa.
- */
-export function montarResumoConsumo(
-  linhas: LinhaAgregadaConsumo[],
-  agora = new Date(),
-  doProjeto?: { projeto: string; linhas: LinhaAgregadaConsumo[] }
-): ResumoConsumo {
-  const agentes: NomeAgente[] = ['claude', 'agy', 'codex']
-  const mapa = new Map<NomeAgente, ResumoAgenteConsumo>(
+function iniciarTotais(): Map<NomeAgente, ResumoAgenteConsumo> {
+  const agentes: NomeAgente[] = ['claude', 'agy', 'codex', 'local']
+  return new Map<NomeAgente, ResumoAgenteConsumo>(
     agentes.map((agente) => [
       agente,
       {
@@ -132,7 +124,19 @@ export function montarResumoConsumo(
       }
     ])
   )
+}
 
+function totaisVisiveis(mapa: Map<NomeAgente, ResumoAgenteConsumo>): ResumoAgenteConsumo[] {
+  return [...mapa.values()].filter((r) => r.agente !== 'local' || r.semana.chamadas > 0)
+}
+
+/** Monta o resumo a partir de linhas já agregadas em SQL. */
+export function montarResumoConsumo(
+  linhas: LinhaAgregadaConsumo[],
+  agora = new Date(),
+  doProjeto?: { projeto: string; linhas: LinhaAgregadaConsumo[] }
+): ResumoConsumo {
+  const mapa = iniciarTotais()
   for (const l of linhas) {
     const alvo = mapa.get(l.agente)
     if (!alvo) continue
@@ -148,7 +152,7 @@ export function montarResumoConsumo(
   }
 
   return {
-    porAgente: agentes.map((a) => mapa.get(a)!),
+    porAgente: totaisVisiveis(mapa),
     atualizadoEm: agora.toISOString(),
     ...(doProjeto
       ? { projeto: doProjeto.projeto, porAgenteProjeto: montarResumoConsumo(doProjeto.linhas, agora).porAgente }
@@ -174,18 +178,7 @@ export function resumirConsumo(registros: RegistroConsumo[], agora = new Date())
   const inicioHoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate()).getTime()
   const inicioSemana = inicioJanelaSeteDias(agora).getTime()
 
-  const agentes: NomeAgente[] = ['claude', 'agy', 'codex']
-  const mapa = new Map<NomeAgente, ResumoAgenteConsumo>(
-    agentes.map((agente) => [
-      agente,
-      {
-        agente,
-        estimativa: agente === 'claude',
-        hoje: zero(),
-        semana: zero()
-      }
-    ])
-  )
+  const mapa = iniciarTotais()
 
   for (const r of registros) {
     const ms = Date.parse(r.criadoEm)
@@ -208,7 +201,7 @@ export function resumirConsumo(registros: RegistroConsumo[], agora = new Date())
   }
 
   return {
-    porAgente: agentes.map((a) => mapa.get(a)!),
+    porAgente: totaisVisiveis(mapa),
     atualizadoEm: agora.toISOString()
   }
 }

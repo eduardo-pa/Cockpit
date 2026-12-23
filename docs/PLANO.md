@@ -2,7 +2,7 @@
 
 **Versão 1.0.0 para Windows x64.** A etapa 8 foi validada em 22/12/2026. A sequência abaixo registra o plano de construção. Para usar a versão atual, consulte o [guia de testes](TESTES.md) e os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md).
 
-O [Agente local opcional](adr/0006-agente-local-opcional.md) fica para a próxima entrega, começando como Revisor. A escolha da ferramenta e os requisitos de hardware continuam em aberto.
+A versão de desenvolvimento inclui o [Agente local opcional](adr/0006-agente-local-opcional.md) como Revisor. A etapa 9 registra a validação com o LM Studio.
 
 ## Etapa 0 — Pré-requisitos
 
@@ -86,3 +86,10 @@ O [Agente local opcional](adr/0006-agente-local-opcional.md) fica para a próxim
 - Tarefa crítica em um repositório Git temporário. O Claude implementou a soma de inteiros seguros e os 17 testes da Tarefa passaram. Em uma sessão separada do Claude Code, o Construtor chamou o MCP do Cockpit instalado. Codex e Gemini responderam sem Bloqueantes, e o SQLite registrou os dois pareceres e o consumo individual.
 - A verificação antes do commit retornou `OK`, detectou uma edição posterior como `DIVERGENTE` e voltou a retornar `OK` depois de restaurado o conteúdo revisado.
 - Em teste separado do pacote com Revisores simulados, dois ciclos com Bloqueantes provocaram um Impasse. O Veredito de teste foi registrado no Histórico e em `docs/vereditos.md`.
+
+## Etapa 9 — Agente local opcional
+
+- O projeto pode configurar o identificador do modelo e atribuir o Agente local a um dos Papéis de Revisor. O adaptador usa a API local do LM Studio, valida o parecer e registra o consumo informado.
+- Os testes automatizados cobrem Papéis, Rodadas com Git real, persistência em SQLite e respostas HTTP simuladas, incluindo falhas sem substituição automática.
+- Em 23/12/2026, o [teste com o LM Studio](TESTES.md#revisor-local-experimental) usou `qwen/qwen2.5-coder-14b` em uma máquina com Intel Arc B580 e 24 GB de RAM. Nas duas Rodadas concluídas, o Revisor identificou como Bloqueante a subtração no lugar da soma. As revisões duraram 26,0 s e 11,3 s. Ambas receberam 443 tokens de entrada e geraram 157 e 156 tokens de saída, respectivamente.
+- Uma resposta com falha na validação do modelo e duas tentativas sem conexão terminaram sem Acordo. O teste não mediu a capacidade máxima de contexto nem a qualidade em diffs grandes.

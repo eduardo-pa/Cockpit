@@ -11,6 +11,7 @@ import type { EntradaPedirRevisao } from './mcp-servidor'
 import { criarRevisorAgy } from './revisores/agy'
 import { criarRevisorClaude } from './revisores/claude'
 import { criarRevisorCodex } from './revisores/codex'
+import { criarRevisorLocal } from './revisores/local'
 import { obterDiffProjeto, obterIdentificacaoProjeto } from './revisores/git-diff'
 
 export interface OpcoesOrquestradorSessao {
@@ -36,9 +37,13 @@ export interface OrquestradorSessao {
   encerrar(): void
 }
 
-function criarRevisor(nome: NomeAgente): RevisorPort {
-  if (nome === 'claude') return criarRevisorClaude()
-  return nome === 'agy' ? criarRevisorAgy() : criarRevisorCodex()
+function criarRevisor(nome: NomeAgente, papeis: Papeis): RevisorPort {
+  switch (nome) {
+    case 'local': return criarRevisorLocal(papeis.modeloLocal)
+    case 'claude': return criarRevisorClaude()
+    case 'agy': return criarRevisorAgy()
+    case 'codex': return criarRevisorCodex()
+  }
 }
 
 const LIMITE_GARANTIA_COMMIT = 'O Cockpit não intercepta commits feitos fora deste fluxo (ADR 0002).'
@@ -107,8 +112,8 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
     opcoes.obterIdentificacao ?? ((sinal?: AbortSignal) => obterIdentificacaoProjeto(opcoes.pastaProjeto, sinal))
 
   const orquestrador = new OrquestradorRodadas({
-    revisorPrincipal: opcoes.revisorPrincipal ?? criarRevisor(papeis.revisorPrincipal),
-    revisorSecundario: opcoes.revisorSecundario ?? criarRevisor(papeis.revisorSecundario),
+    revisorPrincipal: opcoes.revisorPrincipal ?? criarRevisor(papeis.revisorPrincipal, papeis),
+    revisorSecundario: opcoes.revisorSecundario ?? criarRevisor(papeis.revisorSecundario, papeis),
     pastaProjeto: opcoes.pastaProjeto,
     sinal: controlador.signal,
     ...(opcoes.limiteRodadas !== undefined ? { limiteRodadas: opcoes.limiteRodadas } : {}),

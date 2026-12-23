@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PAPEIS_PADRAO } from '../../domain/papeis'
@@ -10,6 +10,39 @@ afterEach(cleanup)
 const botao = (nome: RegExp): HTMLButtonElement => screen.getByRole('button', { name: nome })
 
 describe('PapeisDoProjeto', () => {
+  it('libera o Agente local só para revisão após configurar e exige atribuição explícita', async () => {
+    const aoAplicar = vi.fn().mockResolvedValue({ ok: true })
+    render(<PapeisDoProjeto papeis={PAPEIS_PADRAO} ocupado={false} aoAplicar={aoAplicar} aoFechar={() => {}} />)
+    const user = userEvent.setup()
+    const configurar = screen.getByLabelText(/Configurar Agente local/) as HTMLInputElement
+    expect(screen.queryByRole('option', { name: 'Agente local' })).toBeNull()
+    await user.click(configurar)
+    expect(botao(/Aplicar papéis/).disabled).toBe(true)
+    await user.type(screen.getByLabelText(/Identificador do modelo local/), 'org/codigo')
+    expect(screen.getAllByRole('option', { name: 'Agente local' })).toHaveLength(2)
+    expect(within(screen.getByLabelText(/Construtor interativo/)).queryByText('Agente local')).toBeNull()
+    const principal = screen.getByLabelText(/Revisor principal/) as HTMLSelectElement
+    expect(principal.value).toBe('codex')
+    await user.selectOptions(principal, 'local')
+    expect(configurar.disabled).toBe(true)
+    await user.click(botao(/Aplicar papéis/))
+    await user.click(botao(/Confirmar e reiniciar/))
+    expect(aoAplicar).toHaveBeenCalledWith({ ...PAPEIS_PADRAO, modeloLocal: 'org/codigo', revisorPrincipal: 'local' })
+  })
+
+  it('permite remover a configuração depois de escolher outro Revisor', async () => {
+    const aoAplicar = vi.fn().mockResolvedValue({ ok: true })
+    const local = { ...PAPEIS_PADRAO, revisorSecundario: 'local', modeloLocal: 'codigo' } as const
+    render(<PapeisDoProjeto papeis={local} ocupado={false} aoAplicar={aoAplicar} aoFechar={() => {}} />)
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText(/Revisor secundário/), 'agy')
+    await user.click(screen.getByLabelText(/Configurar Agente local/))
+    expect(screen.queryByRole('option', { name: 'Agente local' })).toBeNull()
+    await user.click(botao(/Aplicar papéis/))
+    await user.click(botao(/Confirmar e reiniciar/))
+    expect(aoAplicar).toHaveBeenCalledWith(PAPEIS_PADRAO)
+  })
+
   it('troca papéis por permutação, avisa o reinício e só aplica após confirmar', async () => {
     const aoAplicar = vi.fn().mockResolvedValue({ ok: true })
     render(<PapeisDoProjeto papeis={PAPEIS_PADRAO} ocupado={false} aoAplicar={aoAplicar} aoFechar={() => {}} />)

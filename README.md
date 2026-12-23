@@ -45,6 +45,18 @@ Clique no nome do Construtor na barra inferior para definir os Papéis de cada p
 
 A opção **Sempre chamar os dois Revisores** torna toda Tarefa crítica. Trocar os Papéis reinicia a sessão e fica bloqueado durante uma Rodada ou um Impasse.
 
+### Revisor local experimental
+
+Disponível na versão de desenvolvimento. O instalador 1.0.0 ainda usa os três Agentes originais.
+
+1. Carregue um modelo com [saída estruturada](https://lmstudio.ai/docs/developer/openai-compat/structured-output) no LM Studio. Inicie o [servidor local](https://lmstudio.ai/docs/developer/core/server) em `127.0.0.1:1234`. O Cockpit não envia chave de API.
+2. Em **Papéis**, marque **Configurar Agente local (LM Studio)** e copie o identificador exato do modelo para o campo.
+3. Escolha **Agente local** como Revisor principal ou secundário e confirme o reinício da sessão.
+
+Confira se o serviço nessa porta é de confiança e processa os dados na própria máquina. O Construtor e o outro Revisor continuam usando seus provedores. Se o Agente local falhar, a Rodada termina sem Acordo e sem substituição automática.
+
+Antes de voltar à versão 1.0.0, escolha outro Revisor e remova a configuração local. A versão antiga ignora Papéis com o campo novo e volta ao padrão.
+
 ## Revisão
 
 1. O Construtor muda o projeto e pede a revisão. O Cockpit calcula o diff pelo Git.
@@ -62,8 +74,8 @@ Os termos estão no [glossário](GLOSSARY.md).
 - Um Acordo não garante ausência de defeitos. Revise a mudança e rode os testes.
 - Diffs e arquivos grandes têm limites de tamanho. O visor mostra os primeiros 512 KiB de um arquivo, e a busca vale só para o arquivo aberto.
 - A aba **Limites** soma tokens informados ou estimados. Confira saldo, cota e cobrança no site do provedor.
-- Cada revisão consome cota do provedor.
-- Não há Agente local nem atualização automática.
+- Revisores remotos consomem cota do provedor.
+- Não há atualização automática.
 - Desinstalar preserva o histórico e os Papéis em `%APPDATA%`. A pasta de instalação é apagada inteira.
 - Feche todas as janelas do Cockpit antes de instalar ou desinstalar.
 

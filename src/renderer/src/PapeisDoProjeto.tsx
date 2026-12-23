@@ -1,21 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { SimboloAgente } from './Identidade'
 import {
-  AGENTES,
   ROTULO_AGENTE,
   ROTULO_FUNCAO,
   atribuirPapel,
   mesmosPapeis,
+  modeloLocalValido,
+  opcoesPapel,
+  validarPapeis,
   type FuncaoAgente,
   type Papeis
 } from '../../domain/papeis'
 
 const FUNCOES: FuncaoAgente[] = ['construtor', 'revisorPrincipal', 'revisorSecundario']
 
-/**
- * Escolha das 6 permutações de Agentes por projeto (ADR 0005). Trocar um papel troca com quem o tinha,
- * então o rascunho é sempre uma permutação válida. Aplicar exige confirmação porque reinicia a sessão.
- */
+/** Aplicar os Papéis exige confirmação porque reinicia a sessão do projeto. */
 export function PapeisDoProjeto({
   papeis,
   ocupado,
@@ -33,6 +32,9 @@ export function PapeisDoProjeto({
   const [aplicando, setAplicando] = useState(false)
   const [erro, setErro] = useState<string | undefined>()
   const mudou = !mesmosPapeis(rascunho, papeis)
+  const usaLocal = rascunho.revisorPrincipal === 'local' || rascunho.revisorSecundario === 'local'
+  const configurandoLocal = rascunho.modeloLocal !== undefined
+  const valido = !!validarPapeis(rascunho)
   const dialogo = useRef<HTMLElement>(null)
 
   // Foco entra no diálogo e volta para quem o abriu.
@@ -64,7 +66,7 @@ export function PapeisDoProjeto({
   }
 
   const aplicar = async (): Promise<void> => {
-    if (ocupado) return
+    if (ocupado || !valido) return
     setAplicando(true)
     setErro(undefined)
     try {
@@ -107,7 +109,7 @@ export function PapeisDoProjeto({
               disabled={aplicando}
               onChange={(e) => editar(atribuirPapel(rascunho, funcao, e.target.value as Papeis[FuncaoAgente]))}
             >
-              {AGENTES.map((a) => (
+              {opcoesPapel(rascunho, funcao).map((a) => (
                 <option key={a} value={a}>
                   {ROTULO_AGENTE[a]}
                 </option>
@@ -116,6 +118,46 @@ export function PapeisDoProjeto({
           </label>
         ))}
       </div>
+      <label className="papeis-ambos">
+        <input
+          type="checkbox"
+          checked={configurandoLocal}
+          disabled={aplicando || usaLocal}
+          onChange={(e) => {
+            const novo = { ...rascunho }
+            if (e.target.checked) novo.modeloLocal = ''
+            else delete novo.modeloLocal
+            editar(novo)
+          }}
+        />
+        Configurar Agente local (LM Studio)
+      </label>
+      {configurandoLocal && (
+        <div className="papeis-grade">
+          <label>
+            Identificador do modelo local
+            <input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={200}
+              value={rascunho.modeloLocal}
+              disabled={aplicando}
+              aria-describedby="orientacao-local"
+              aria-invalid={!modeloLocalValido(rascunho.modeloLocal)}
+              onChange={(e) => editar({ ...rascunho, modeloLocal: e.target.value })}
+            />
+          </label>
+          <p id="orientacao-local" className="papeis-aviso">
+            {!modeloLocalValido(rascunho.modeloLocal)
+              ? 'Copie o identificador do LM Studio, sem espaços ou URL.'
+              : usaLocal
+                ? 'Para remover a configuração, primeiro escolha outro Revisor no lugar do Agente local.'
+                : 'Escolha Agente local em um dos campos de Revisor acima para usá-lo.'}
+            {' '}O servidor em 127.0.0.1:1234 receberá o diff e o contexto. Os outros Agentes continuam usando seus provedores.
+          </p>
+        </div>
+      )}
       <label className="papeis-ambos">
         <input
           type="checkbox"
@@ -140,7 +182,7 @@ export function PapeisDoProjeto({
       <div className="papeis-acoes">
         {/* `|| ocupado` troca o botão já neste render; o effect só limpa o estado depois. */}
         {!confirmando || ocupado ? (
-          <button className="btn-acao" disabled={!mudou || ocupado || aplicando} onClick={() => setConfirmando(true)}>
+          <button className="btn-acao" disabled={!mudou || !valido || ocupado || aplicando} onClick={() => setConfirmando(true)}>
             Aplicar papéis…
           </button>
         ) : (
