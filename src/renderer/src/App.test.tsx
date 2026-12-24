@@ -284,6 +284,7 @@ describe('App: rascunho, atalhos e barra de status', () => {
   it('atalhos alternam painéis, mas não são interceptados dentro do terminal', async () => {
     const user = userEvent.setup()
     render(<App />)
+    await screen.findByTestId('terminal')
     const lateral = screen.getByRole('button', { name: 'Alternar barra lateral' })
     const terminal = screen.getByRole('button', { name: 'Alternar terminal' })
 
@@ -310,11 +311,72 @@ describe('App: rascunho, atalhos e barra de status', () => {
   })
 })
 
+describe('App com Construtor local', () => {
+  beforeEach(() => {
+    papeis.obter.mockResolvedValue({
+      papeis: { ...PAPEIS_PADRAO, construtor: 'local', modeloLocal: 'org/codigo' }, ocupado: false
+    })
+    window.cockpit.local = {
+      gerar: vi.fn().mockResolvedValue({
+        id: '123', caminho: 'index.html', anterior: null, conteudo: '<html><body>Olá</body></html>'
+      }),
+      aplicar: vi.fn().mockResolvedValue(undefined),
+      cancelar: vi.fn().mockResolvedValue(undefined)
+    }
+  })
+
+  it('mostra a proposta como texto e só grava ao aplicar, sem terminal', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const campo = await screen.findByLabelText('Tarefa')
+    expect(screen.queryByTestId('terminal')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Alternar terminal' })).toBeNull()
+    await user.type(campo, 'faz uma landing page')
+    await user.click(screen.getByRole('button', { name: 'Gerar proposta' }))
+    expect(window.cockpit.local.gerar).toHaveBeenCalledWith('faz uma landing page', 'index.html')
+    expect(await screen.findByText('<html><body>Olá</body></html>')).toBeTruthy()
+    expect(window.cockpit.local.aplicar).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Aplicar proposta' }))
+    expect(window.cockpit.local.aplicar).toHaveBeenCalledExactlyOnceWith('123')
+    expect(await screen.findByText(/Arquivo salvo e conferido/)).toBeTruthy()
+    expect(projeto.lerArquivo).toHaveBeenCalledWith('index.html')
+    expect(chat.enviar).not.toHaveBeenCalled()
+  })
+
+  it('permite descartar e mantém a Tarefa para tentar de novo', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(await screen.findByLabelText('Tarefa'), 'crie uma página')
+    await user.click(screen.getByRole('button', { name: 'Gerar proposta' }))
+    await user.click(await screen.findByRole('button', { name: 'Descartar' }))
+    expect(window.cockpit.local.cancelar).toHaveBeenCalledOnce()
+    expect(window.cockpit.local.aplicar).not.toHaveBeenCalled()
+    expect(screen.getByDisplayValue('crie uma página')).toBeTruthy()
+  })
+
+  it('reinicia o Construtor local e limpa proposta pendente ao trocar a pasta', async () => {
+    const user = userEvent.setup()
+    projeto.escolherPasta.mockResolvedValueOnce({ ok: true, pasta: 'C:\\outro' })
+    projeto.info.mockResolvedValueOnce({ pasta: 'C:\\p', ehGit: false }).mockResolvedValue({ pasta: 'C:\\outro', ehGit: false })
+    render(<App />)
+    await user.type(await screen.findByLabelText('Tarefa'), 'crie uma página')
+    await user.click(screen.getByRole('button', { name: 'Gerar proposta' }))
+    expect(await screen.findByText('<html><body>Olá</body></html>')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Abrir pasta' }))
+    await waitFor(() => expect(screen.queryByText('<html><body>Olá</body></html>')).toBeNull())
+    expect((screen.getByLabelText('Tarefa') as HTMLTextAreaElement).value).toBe('')
+  })
+})
+
 describe('App: falhas de terminal e de projeto', () => {
   it('mostra a falha do terminal com a gaveta fechada e permite reabrir e tentar de novo', async () => {
     const user = userEvent.setup()
     render(<App />)
-    emitirEstado({ encerrado: true, codigo: 1, reiniciando: false })
+    await screen.findByTestId('terminal')
+    act(() => {
+      emitirEstado({ encerrado: true, codigo: 1, reiniciando: false })
+    })
 
     expect(await screen.findByText(/terminal do Claude Code encerrou \(código 1\)/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))

@@ -58,7 +58,7 @@ describe('PapeisDoProjeto', () => {
     expect(screen.queryByRole('note')).toBeNull()
     await user.selectOptions(screen.getByLabelText(/Construtor interativo/), 'local')
     const aviso = screen.getByRole('note').textContent
-    expect(aviso).toContain('Codex CLI')
+    expect(aviso).toContain('LM Studio diretamente')
     expect(aviso).toContain('escrever')
     expect(aviso).toContain('diff')
     expect((screen.getByLabelText(/Configurar Agente local/) as HTMLInputElement).disabled).toBe(true)

@@ -10,6 +10,7 @@ import { AvisoSessao } from './AvisoSessao'
 import { BarraLateral, ROTULO_ESTADO } from './BarraLateral'
 import { CaixaDeTexto } from './CaixaDeTexto'
 import { Chat } from './Chat'
+import { ConstrutorLocal } from './ConstrutorLocal'
 import { Icone, IlustracaoInicio, MarcaCockpit, SimboloAgente } from './Identidade'
 import { PapeisDoProjeto } from './PapeisDoProjeto'
 import { PreviaLateral, type AbaPrevia } from './PreviaLateral'
@@ -76,6 +77,7 @@ export function App(): React.JSX.Element {
 
   const [diff, setDiff] = useState<DiffProjeto | undefined>()
   const [erroDiff, setErroDiff] = useState<string | undefined>()
+  const [atualizacaoArquivos, setAtualizacaoArquivos] = useState(0)
   const [caminhoArquivo, setCaminhoArquivo] = useState<string | undefined>()
   const [arquivo, setArquivo] = useState<ConteudoArquivoProjeto | undefined>()
   const [erroArquivo, setErroArquivo] = useState<string | undefined>()
@@ -353,13 +355,14 @@ export function App(): React.JSX.Element {
 
   // ADR 0005: com Codex/agy como Construtor não há chat nem MCP; o terminal fica em destaque.
   const construtor = papeisInfo?.papeis.construtor ?? 'claude'
-  const externo = construtor !== 'claude'
+  const local = construtor === 'local'
+  const externo = construtor === 'codex' || construtor === 'agy'
   const nomeConstrutor = ROTULO_AGENTE[construtor]
-  const terminalVisivel = externo || gavetaAberta
+  const terminalVisivel = !local && (externo || gavetaAberta)
   const manualAberta = revisaoManualAberta ?? externo
   // Sem saber o papel, nada de chat nem envio: o padrão poderia mandar texto ao Agente errado.
   const papelConhecido = papeisInfo !== undefined && !papeisPendentes
-  const esperandoPrimeiraMensagem = papelConhecido && !externo && chat.itens.length === 0 && !gavetaAberta
+  const esperandoPrimeiraMensagem = papelConhecido && !externo && !local && chat.itens.length === 0 && !gavetaAberta
   const larguraMaxima = larguraJanela - (lateralAberta ? LARGURA_LATERAL : 0) - RESERVA_CENTRO
   const limitarPrevia = (largura: number): number => Math.round(Math.min(Math.max(largura, 300), larguraMaxima))
   // Limitada a cada render: reabrir a lateral ou encolher a janela recalcula o máximo.
@@ -409,7 +412,7 @@ export function App(): React.JSX.Element {
       if (!e.ctrlKey || e.altKey || e.metaKey) return
       const tecla = e.key.toLowerCase()
       if (tecla === 'b' && !e.shiftKey) alternarLateral()
-      else if (tecla === 'j' && !e.shiftKey) setGavetaAberta((a) => !a)
+      else if (tecla === 'j' && !local && !e.shiftKey) setGavetaAberta((a) => !a)
       else if (tecla === 'd' && e.shiftKey) abrirDiff()
       else return
       e.preventDefault()
@@ -456,7 +459,7 @@ export function App(): React.JSX.Element {
           <Icone nome="revisoes" tamanho={15} />
           Revisões
         </button>
-        <button
+        {!local && <button
           className="btn-topo"
           aria-pressed={terminalVisivel}
           disabled={externo}
@@ -465,7 +468,7 @@ export function App(): React.JSX.Element {
         >
           <Icone nome="terminal" tamanho={15} />
           Terminal
-        </button>
+        </button>}
         <button
           className="btn-icone espelhado"
           onClick={alternarPrevia}
@@ -485,6 +488,7 @@ export function App(): React.JSX.Element {
           tarefaAtivaId={tarefaAtiva?.id}
           tarefaSelecionadaId={tarefaPrevia?.id}
           arquivoSelecionado={caminhoArquivo}
+          atualizacaoArquivos={atualizacaoArquivos}
           papeis={papeisInfo?.papeis}
           aoAbrirPapeis={abrirPapeis}
           aoInicializarGit={() => void inicializarGit()}
@@ -504,7 +508,7 @@ export function App(): React.JSX.Element {
               </>
             )}
             <span className="titulo-sessao">
-              {!papelConhecido ? 'Projeto' : externo ? 'Terminal interativo' : (chat.titulo ?? 'Nova sessão')}
+              {!papelConhecido ? 'Projeto' : local ? papeisInfo?.papeis.modeloLocal : externo ? 'Terminal interativo' : (chat.titulo ?? 'Nova sessão')}
             </span>
             {atividade && (
               <span className={`selo-mcp ${chamadaRevisao?.emAndamento || pendente ? 'ativo' : ''}`}>{atividade}</span>
@@ -534,7 +538,20 @@ export function App(): React.JSX.Element {
             </main>
           )}
 
-          {papelConhecido && !externo && (
+          {papelConhecido && local && (
+            <ConstrutorLocal
+              key={`${pastaProjeto}:${papeisInfo?.papeis.modeloLocal ?? ''}`}
+              selecionado={caminhoArquivo}
+              ocupado={!!papeisInfo?.ocupado || !!chamadaRevisao?.emAndamento}
+              aoAplicar={(caminho) => {
+                setAtualizacaoArquivos((n) => n + 1)
+                void carregarProjeto()
+                void abrirArquivo(caminho)
+              }}
+            />
+          )}
+
+          {papelConhecido && !externo && !local && (
             <main className="centro">
               <Chat
                 itens={chat.itens}
@@ -590,8 +607,8 @@ export function App(): React.JSX.Element {
             )}
           </div>
 
-          {papelConhecido && externo && <div className="manual-externo">{revisaoManual}</div>}
-          {papeisInfo && !externo && (
+          {papelConhecido && (externo || local) && <div className="manual-externo">{revisaoManual}</div>}
+          {papeisInfo && !externo && !local && (
             // Escondida (não desmontada) durante a troca de pasta, para não perder o rascunho.
             <div className="composer" hidden={!papelConhecido}>
               <CaixaDeTexto
@@ -613,7 +630,7 @@ export function App(): React.JSX.Element {
           )}
 
           {/* Um só <Terminal> na árvore: virar destaque só muda as classes, sem perder o buffer. */}
-          <section className={`gaveta ${terminalVisivel ? 'aberta' : ''} ${externo ? 'destaque' : ''}`} aria-label="Terminal">
+          {papelConhecido && !local && <section className={`gaveta ${terminalVisivel ? 'aberta' : ''} ${externo ? 'destaque' : ''}`} aria-label="Terminal">
             {!externo && gavetaAberta && (
               <div className="gaveta-cabeca">
                 <span>Terminal</span>
@@ -630,7 +647,7 @@ export function App(): React.JSX.Element {
                 aoConfigurarPapeis={abrirPapeis}
               />
             </div>
-          </section>
+          </section>}
         </div>
 
         {previaAberta && (
@@ -702,7 +719,7 @@ export function App(): React.JSX.Element {
             {nomeConstrutor}
           </button>
         )}
-        <button
+        {!local && <button
           className="status-item"
           aria-label="Alternar terminal"
           aria-pressed={terminalVisivel}
@@ -711,7 +728,7 @@ export function App(): React.JSX.Element {
         >
           <Icone nome="terminal" tamanho={12} />
           Terminal
-        </button>
+        </button>}
       </footer>
 
       {papeisAbertos && papeisInfo && (

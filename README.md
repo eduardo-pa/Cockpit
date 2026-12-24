@@ -1,8 +1,8 @@
 # Cockpit
 
-O Cockpit reúne Claude Code, Codex, Gemini e um Agente local opcional na mesma Tarefa. Você acompanha o **Construtor** no terminal, inspeciona o diff e lê os pareceres dos **Revisores** à medida que chegam. Se houver Impasse, você decide.
+O Cockpit reúne Claude Code, Codex, Gemini e um Agente local opcional na mesma Tarefa. Você acompanha o trabalho do **Construtor**, inspeciona o diff e lê os pareceres dos **Revisores** à medida que chegam. Se houver Impasse, você decide.
 
-**[Versão publicada 1.0.0 para Windows x64](https://github.com/eduardo-pa/Cockpit/releases/tag/v1.0.0)**. A versão 1.1.0 deste código inclui o Agente local, a reserva explícita e a comparação de Revisores. Para gerar o novo instalador, consulte [Desenvolvimento](#desenvolvimento).
+**[Versão publicada 1.0.0 para Windows x64](https://github.com/eduardo-pa/Cockpit/releases/tag/v1.0.0)**. A versão 1.1.1 deste código inclui o Construtor local nativo, a reserva explícita e a comparação de Revisores. Para gerar o novo instalador, consulte [Desenvolvimento](#desenvolvimento).
 
 ## Antes de instalar
 
@@ -51,7 +51,9 @@ A opção **Sempre chamar os dois Revisores** torna toda Tarefa crítica. Trocar
 2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Clique em **Consultar modelos** e escolha o identificador na lista ou digite-o no campo. A consulta não envia dados do projeto.
 3. Escolha **Agente local** como Construtor ou Revisor e confirme o reinício da sessão.
 
-Como **Construtor**, o Agente local usa as ferramentas do [Codex CLI em modo local](https://developers.openai.com/codex/cli/reference/). Instale o CLI e use um modelo que aceite ferramentas pela [API Responses](https://lmstudio.ai/docs/developer/openai-compat/responses). O Cockpit confere o identificador no LM Studio antes de abrir ou reiniciar esse terminal. Confira a confiança na pasta e as permissões do Windows. Se o terminal estiver em modo somente leitura, conclua a configuração do sandbox antes de pedir edições.
+Como **Construtor**, o Agente local usa o LM Studio diretamente, sem precisar do Codex CLI. Para criar uma página, deixe `index.html` no campo **Arquivo no projeto**, descreva a Tarefa e clique em **Gerar proposta**. Para editar outro arquivo, digite o caminho relativo ou abra um arquivo na lateral e clique em **Usar**.
+
+Confira o conteúdo completo e escolha **Aplicar proposta** ou **Descartar**. O Cockpit recusa a gravação se o arquivo tiver mudado desde a leitura. A geração usa apenas a Tarefa e um arquivo por vez, em uma pasta existente. O limite é de 2.000 caracteres para a Tarefa e 10.000 para o arquivo de texto UTF-8. Inclua na Tarefa as orientações relevantes de outros arquivos. O Cockpit não executa comandos ou testes do código gerado.
 
 Como **Revisor**, o Agente local recebe o diff e o contexto pela API do LM Studio. Confira se o serviço nessa porta é de confiança e processa os dados na própria máquina. Os outros Agentes continuam usando seus provedores. Com um Construtor local, os dois Revisores são remotos. Acionar uma revisão envia dados para fora da máquina.
 
@@ -72,7 +74,7 @@ Em **Limites → Desempenho dos Revisores**, compare chamadas concluídas, falha
 3. Se a revisão for completa, o projeto permanecer igual e não houver Bloqueantes, há **Acordo**. Se os Bloqueantes persistirem por duas Rodadas concluídas, há **Impasse**.
 4. No Impasse, você emite o **Veredito**, gravado em `docs/vereditos.md` do projeto.
 
-Com o Claude como Construtor há chat e pedido de revisão pelo próprio Agente. Com Codex, agy ou o Agente local, use **Revisão manual do diff atual**, copie o parecer e cole no terminal.
+Com o Claude como Construtor há chat e pedido de revisão pelo próprio Agente. Para os outros Construtores, use **Revisão manual do diff atual**. Você pode copiar o parecer para o terminal do Codex ou agy ou usar as orientações em uma nova Tarefa do Construtor local.
 
 Os termos estão no [glossário](GLOSSARY.md).
 

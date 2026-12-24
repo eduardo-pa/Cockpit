@@ -1,96 +1,149 @@
-import { describe, expect, it, vi } from 'vitest'
-import { ambienteConstrutorLocal, prepararConstrutorLocal } from './construtor-local'
+import { once } from 'node:events'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { criarConstrutorLocal } from './construtor-local'
 
-const CASA = 'C:\\Dados\\codex-local'
+let pasta: string
+let servidor: Server
+let porta: number
+let corpo: string
+let aguardar: boolean
+let disponivel: boolean
+let modelo: string
+let fim: string
+const uso = vi.fn()
 
-function dependencias(modelos: string[] = ['org/codigo']) {
-  return {
-    resolver: vi.fn(() => ({ arquivo: 'C:\\Tools\\node.exe', args: ['C:\\Tools\\codex.js'] })),
-    listarModelos: vi.fn(async () => modelos),
-    criarPasta: vi.fn(),
-    env: { Path: 'C:\\x' }
-  }
-}
-
-describe('ambienteConstrutorLocal', () => {
-  it('não herda chaves, proxies, provedores nem a configuração de outros Agentes', () => {
-    const env = ambienteConstrutorLocal(CASA, {
-      Path: 'C:\\x',
-      SystemRoot: 'C:\\Windows',
-      OPENAI_API_KEY: 'x',
-      OPENAI_BASE_URL: 'x',
-      ANTHROPIC_API_KEY: 'x',
-      GEMINI_API_KEY: 'x',
-      OPENROUTER_API_KEY: 'x',
-      HTTP_PROXY: 'x',
-      https_proxy: 'x',
-      ALL_PROXY: 'x',
-      CODEX_HOME: 'C:\\pessoal',
-      CODEX_OSS_BASE_URL: 'https://exemplo',
-      CODEX_OSS_PORT: '9999'
-    })
-    expect(env).toEqual({
-      Path: 'C:\\x',
-      SystemRoot: 'C:\\Windows',
-      CODEX_HOME: CASA,
-      CODEX_OSS_BASE_URL: 'http://127.0.0.1:1234/v1',
-      NO_PROXY: '127.0.0.1,localhost',
-      NoDefaultCurrentDirectoryInExePath: '1'
+beforeEach(async () => {
+  pasta = mkdtempSync(join(tmpdir(), 'cockpit-construir-'))
+  corpo = ''
+  aguardar = false
+  disponivel = true
+  modelo = 'org/codigo'
+  fim = 'stop'
+  uso.mockClear()
+  servidor = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.end(JSON.stringify({ data: disponivel ? [{ id: 'org/codigo' }] : [] }))
+      return
+    }
+    if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+      res.writeHead(404).end()
+      return
+    }
+    req.setEncoding('utf8')
+    req.on('data', (parte: string) => { corpo += parte })
+    req.on('end', () => {
+      if (aguardar) return
+      const message = { role: 'assistant', content: JSON.stringify({ conteudo: 'return a + b' }) }
+      res.end(JSON.stringify({
+        model: modelo, choices: [{ message, finish_reason: fim }],
+        usage: { prompt_tokens: 132, completion_tokens: 21 }
+      }))
     })
   })
+  servidor.listen(0, '127.0.0.1')
+  await once(servidor, 'listening')
+  const endereco = servidor.address()
+  if (!endereco || typeof endereco === 'string') throw new Error('Servidor indisponível')
+  porta = endereco.port
 })
 
-describe('prepararConstrutorLocal', () => {
-  it('abre o Codex interativo com o modelo escolhido, sem validar assinatura', async () => {
-    const deps = dependencias()
-    const pronto = await prepararConstrutorLocal('org/codigo', 'E:\\GQD', CASA, deps)
-    expect(pronto.arquivo).toBe('C:\\Tools\\node.exe')
-    expect(pronto.args).toEqual([
-      'C:\\Tools\\codex.js',
-      '--oss',
-      '--local-provider',
-      'lmstudio',
-      '--model',
-      'org/codigo',
-      '-c',
-      'model_provider=lmstudio',
-      '-c',
-      'web_search=disabled',
-      '-c',
-      'features.multi_agent=false',
-      '-c',
-      'features.goals=false',
-      '-c',
-      'features.hooks=false',
-      '-c',
-      'features.plugins=false',
-      '--sandbox',
-      'workspace-write',
-      '--ask-for-approval',
-      'on-request'
-    ])
-    expect(pronto.env['CODEX_HOME']).toBe(CASA)
-    expect(deps.resolver).toHaveBeenCalledExactlyOnceWith('codex', 'E:\\GQD')
-    expect(deps.criarPasta).toHaveBeenCalledExactlyOnceWith(CASA)
+afterEach(async () => {
+  servidor.closeAllConnections()
+  await new Promise<void>((resolve) => servidor.close(() => resolve()))
+  rmSync(pasta, { recursive: true, force: true })
+})
+
+describe('Construtor local nativo', () => {
+  it('envia só o arquivo escolhido e aplica somente a proposta guardada no processo principal', async () => {
+    const local = criarConstrutorLocal(pasta, modelo, uso, porta)
+    mkdirSync(join(pasta, 'src'))
+    const alvo = join(pasta, 'src', 'a.js')
+    writeFileSync(alvo, 'return a - b')
+    writeFileSync(join(pasta, 'b.txt'), 'conteúdo privado')
+    const proposta = await local.gerar('corrija', 'src/a.js')
+    expect(JSON.parse(corpo)).toMatchObject({
+      model: modelo, stream: false, response_format: { type: 'json_schema' },
+      messages: [expect.anything(), { role: 'user', content: JSON.stringify({
+        tarefa: 'corrija', caminho: 'src/a.js', anterior: 'return a - b'
+      }) }]
+    })
+    expect(corpo).not.toContain('privado')
+    expect(uso).toHaveBeenCalledWith({ entrada: 132, saida: 21, total: 153, estimativa: false })
+    expect(readFileSync(alvo, 'utf8')).toBe('return a - b')
+    expect(() => local.aplicar('id errado')).toThrow(/expirada/)
+    proposta.conteudo = 'outro'
+    local.aplicar(proposta.id)
+    expect(readFileSync(alvo, 'utf8')).toBe('return a + b')
+    expect(() => local.aplicar(proposta.id)).toThrow(/expirada/)
+    expect(readdirSync(join(pasta, 'src'))).toEqual(['a.js'])
   })
 
-  it('consulta o LM Studio a cada início e não substitui um modelo ausente', async () => {
-    const deps = dependencias()
-    await prepararConstrutorLocal('org/codigo', 'E:\\GQD', CASA, deps)
-    deps.listarModelos.mockResolvedValueOnce(['outro'])
-    await expect(prepararConstrutorLocal('org/codigo', 'E:\\GQD', CASA, deps)).rejects.toThrow(/não está disponível/)
-    expect(deps.listarModelos).toHaveBeenCalledTimes(2)
-    expect(deps.resolver).toHaveBeenCalledTimes(1)
+  it('cria somente após aplicar e invalida a proposta descartada ou de sessão encerrada', async () => {
+    const local = criarConstrutorLocal(pasta, modelo, uso, porta)
+    const p = await local.gerar('crie', 'a.js')
+    expect(p.anterior).toBeNull()
+    local.cancelar()
+    expect(() => local.aplicar(p.id)).toThrow()
+    expect(readdirSync(pasta)).toEqual([])
+    const outra = await local.gerar('crie', 'a.js')
+    local.aplicar(outra.id)
+    expect(readFileSync(join(pasta, 'a.js'), 'utf8')).toBe(outra.conteudo)
+    const fim = await local.gerar('crie', 'b.js')
+    local.encerrar()
+    expect(() => local.aplicar(fim.id)).toThrow()
+    expect(existsSync(join(pasta, 'b.js'))).toBe(false)
+    await expect(local.gerar('crie', 'b.js')).rejects.toThrow(/encerrada/)
   })
 
-  it('não abre nada sem modelo válido ou com o servidor fora do ar', async () => {
-    const deps = dependencias()
-    for (const modelo of [undefined, '', '--flag', 'https://exemplo']) {
-      await expect(prepararConstrutorLocal(modelo, 'E:\\GQD', CASA, deps)).rejects.toThrow(/Configure o modelo/)
+  it.each([true, false])('preserva mudanças concorrentes com arquivo prévio %s', async (existia) => {
+    const local = criarConstrutorLocal(pasta, modelo, uso, porta)
+    const alvo = join(pasta, 'a.js')
+    if (existia) writeFileSync(alvo, 'original')
+    const p = await local.gerar('corrija', 'a.js')
+    writeFileSync(alvo, 'meu trabalho')
+    expect(() => local.aplicar(p.id)).toThrow(/mudou/)
+    expect(readFileSync(alvo, 'utf8')).toBe('meu trabalho')
+  })
+
+  it('não segue junções ou links físicos nem envia dados de arquivo binário', async () => {
+    const local = criarConstrutorLocal(pasta, modelo, uso, porta)
+    mkdirSync(join(pasta, 'src'))
+    symlinkSync(join(pasta, 'src'), join(pasta, 'atalho'), 'junction')
+    writeFileSync(join(pasta, 'a.js'), 'original')
+    linkSync(join(pasta, 'a.js'), join(pasta, 'b.js'))
+    writeFileSync(join(pasta, 'c.js'), Buffer.from([0, 255]))
+    for (const alvo of ['atalho/a.js', 'a.js', 'c.js', 'ausente/a.js']) {
+      await expect(local.gerar('corrija', alvo)).rejects.toThrow()
     }
-    expect(deps.listarModelos).not.toHaveBeenCalled()
-    deps.listarModelos.mockRejectedValueOnce(new Error('servidor fora'))
-    await expect(prepararConstrutorLocal('org/codigo', 'E:\\GQD', CASA, deps)).rejects.toThrow('servidor fora')
-    expect(deps.resolver).not.toHaveBeenCalled()
+    expect(corpo).toBe('')
+  })
+
+  it('impede requisições simultâneas e cancela a geração em andamento', async () => {
+    const local = criarConstrutorLocal(pasta, modelo, uso, porta)
+    aguardar = true
+    const p = local.gerar('crie', 'a.js')
+    await vi.waitFor(() => expect(corpo).not.toBe(''))
+    await expect(local.gerar('outra', 'b.js')).rejects.toThrow(/Aguarde/)
+    local.cancelar()
+    await expect(p).rejects.toThrow(/cancelada/)
+    expect(readdirSync(pasta)).toEqual([])
+  })
+
+  it('recusa modelo ausente, incorreto ou resposta interrompida', async () => {
+    const local = criarConstrutorLocal(pasta, modelo, uso, porta)
+    disponivel = false
+    await expect(local.gerar('crie', 'a.js')).rejects.toThrow(/disponível/)
+    expect(corpo).toBe('')
+    disponivel = true
+    fim = 'length'
+    await expect(local.gerar('crie', 'a.js')).rejects.toThrow(/incompleta/)
+    fim = 'stop'
+    modelo = 'outro'
+    await expect(local.gerar('crie', 'a.js')).rejects.toThrow(/identificador/)
+    expect(readdirSync(pasta)).toEqual([])
   })
 })

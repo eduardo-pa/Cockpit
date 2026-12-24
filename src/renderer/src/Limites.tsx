@@ -232,7 +232,7 @@ export function Limites({
         </div>
       )}
       <p className="consumo-nota">
-        O terminal interativo do Codex, do Gemini ou do Agente local como Construtor não informa tokens ao Cockpit.
+        O terminal interativo do Codex ou do Gemini como Construtor não informa tokens ao Cockpit.
       </p>
     </div>
   )

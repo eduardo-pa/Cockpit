@@ -22,8 +22,8 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
     setAviso(undefined)
   }, [tarefa.id])
 
-  // Só o Claude Code tem chat; os demais Construtores são orientados pelo terminal (ADR 0005).
-  const destino = !construtor ? 'no chat ou no terminal' : construtor === 'claude' ? 'no chat' : 'no terminal'
+  const destino = construtor === 'local' ? 'no campo Tarefa'
+    : !construtor ? 'no chat ou no terminal' : construtor === 'claude' ? 'no chat' : 'no terminal'
 
   const ultima = tarefa.rodadas.at(-1)
 

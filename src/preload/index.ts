@@ -8,6 +8,11 @@ function ouvir<T extends unknown[]>(canal: string, cb: (...dados: T) => void): (
 }
 
 contextBridge.exposeInMainWorld('cockpit', {
+  local: {
+    gerar: (tarefa: string, caminho: string) => ipcRenderer.invoke('local:gerar', tarefa, caminho),
+    aplicar: (id: string) => ipcRenderer.invoke('local:aplicar', id),
+    cancelar: () => ipcRenderer.invoke('local:cancelar')
+  },
   terminal: {
     pronto: (cols: number, rows: number) => ipcRenderer.send('terminal:pronto', cols, rows),
     reiniciar: (cols: number, rows: number) => ipcRenderer.invoke('terminal:reiniciar', cols, rows),

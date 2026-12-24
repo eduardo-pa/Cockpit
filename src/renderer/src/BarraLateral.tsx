@@ -18,6 +18,7 @@ interface Props {
   tarefaAtivaId?: string
   tarefaSelecionadaId?: string
   arquivoSelecionado?: string
+  atualizacaoArquivos?: number
   papeis?: Papeis
   aoAbrirPapeis: () => void
   aoInicializarGit: () => void
@@ -123,6 +124,7 @@ export function BarraLateral({
   tarefaAtivaId,
   tarefaSelecionadaId,
   arquivoSelecionado,
+  atualizacaoArquivos,
   papeis,
   aoAbrirPapeis,
   aoInicializarGit,
@@ -151,7 +153,7 @@ export function BarraLateral({
 
   useEffect(() => {
     void carregarRaiz()
-  }, [carregarRaiz])
+  }, [carregarRaiz, atualizacaoArquivos])
 
   const agentes = papeis
     ? ([

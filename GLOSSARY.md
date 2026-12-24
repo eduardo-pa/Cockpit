@@ -21,7 +21,7 @@ O papel do agente que critica a mudança do Construtor; de preferência de outra
 _Evitar_: Auditor, crítico
 
 **Agente local**:
-Agente que usa um modelo do LM Studio nesta máquina. Pode atuar como Construtor com as ferramentas do Codex CLI ou como Revisor por chamada direta ao servidor local.
+Agente que usa um modelo do LM Studio nesta máquina. Como Construtor, propõe o conteúdo de um arquivo para o humano conferir e aplicar. Como Revisor, emite um parecer sobre o diff. Ambos usam a conexão direta com o servidor local.
 
 **Reserva**:
 Agente livre que o humano escolheu para cobrir a falha de um Revisor, no máximo uma vez por Rodada. Uma reserva remota também pode consumir cota.

@@ -3,7 +3,7 @@ import { MARCA_REDIGIDO, sanitizarDiff, sanitizarTexto } from './protecao-creden
 /** Agente com CLI próprio e login de assinatura. */
 export type AgenteCli = 'claude' | 'agy' | 'codex'
 export type NomeAgente = AgenteCli | 'local'
-/** Quem pode ocupar o Papel de Construtor; o `local` usa o Codex CLI só como ferramenta (ADR 0007). */
+/** Quem pode ocupar o Papel de Construtor; o Agente local gera propostas de arquivo (ADR 0008). */
 export type NomeConstrutor = NomeAgente
 export type NomeRevisor = NomeAgente
 
@@ -360,29 +360,33 @@ export function parsearSaidaCodexJsonl(stdout: string): { texto: string; uso?: U
   }
 }
 
-export function parsearSaidaLocal(bruto: string, modelo: string): ParecerRevisor {
+export function lerRespostaLocal(
+  bruto: string,
+  modelo: string,
+  erro = (motivo: string) => new Error(`Resposta inválida do Agente local. ${motivo}`)
+): { texto: string; uso?: UsoTokens } {
   let resposta: unknown
   try {
     resposta = JSON.parse(bruto)
   } catch {
-    throw new ErroRespostaRevisor('local', 'o servidor não devolveu JSON')
+    throw erro('O servidor não devolveu JSON')
   }
   if (!ehObjeto(resposta) || resposta['error'] || resposta['model'] !== modelo) {
-    throw new ErroRespostaRevisor('local', 'confira o identificador do modelo e o servidor local')
+    throw erro('Confira o identificador do modelo e o servidor local')
   }
   const escolhas = resposta['choices']
   const escolha: unknown = Array.isArray(escolhas) && escolhas.length === 1 ? escolhas[0] : undefined
   if (!ehObjeto(escolha) || escolha['finish_reason'] !== 'stop') {
-    throw new ErroRespostaRevisor('local', 'geração incompleta ou interrompida')
+    throw erro('Geração incompleta ou interrompida')
   }
   const mensagem = escolha['message']
   if (!ehObjeto(mensagem) || mensagem['role'] !== 'assistant' || mensagem['refusal'] ||
       typeof mensagem['content'] !== 'string') {
-    throw new ErroRespostaRevisor('local', 'o servidor não devolveu um parecer final')
+    throw erro('O servidor não devolveu uma resposta final')
   }
   const chamadas = mensagem['tool_calls']
   if (mensagem['function_call'] || (chamadas != null && (!Array.isArray(chamadas) || chamadas.length > 0))) {
-    throw new ErroRespostaRevisor('local', 'o parecer contém uma chamada de ferramenta')
+    throw erro('A resposta contém uma chamada de ferramenta')
   }
   const u = resposta['usage']
   let uso: UsoTokens | undefined
@@ -394,7 +398,12 @@ export function parsearSaidaLocal(bruto: string, modelo: string): ParecerRevisor
       uso = { entrada, saida, total: entrada + saida, estimativa: false }
     }
   }
-  return parsearParecerRevisor('local', mensagem['content'], uso)
+  return { texto: mensagem['content'], uso }
+}
+
+export function parsearSaidaLocal(bruto: string, modelo: string): ParecerRevisor {
+  const { texto, uso } = lerRespostaLocal(bruto, modelo, (motivo) => new ErroRespostaRevisor('local', motivo))
+  return parsearParecerRevisor('local', texto, uso)
 }
 
 export function parsearSaidaClaudeJson(stdout: string): { texto: string; uso?: UsoTokens } {

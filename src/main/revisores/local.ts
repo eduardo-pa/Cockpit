@@ -10,7 +10,7 @@ import {
 const MAX_RESPOSTA = 1024 * 1024
 
 /** Conexão direta, sem proxy, redirecionamento ou endereço recebido do projeto. */
-function solicitar(porta: number, sinal: AbortSignal, corpo?: string): Promise<string> {
+export function solicitar(porta: number, sinal: AbortSignal, corpo?: string): Promise<string> {
   const consulta = corpo === undefined
   return new Promise((resolve, reject) => {
     const falha = (): void => reject(new Error(`Confira o servidor local em 127.0.0.1:${porta} e o modelo escolhido.`))
@@ -48,8 +48,9 @@ function solicitar(porta: number, sinal: AbortSignal, corpo?: string): Promise<s
 }
 
 /** Só os identificadores válidos atravessam o preload. A consulta não recebe dados do projeto. */
-export async function listarModelosLocais(porta = 1234): Promise<string[]> {
-  const bruto = await solicitar(porta, AbortSignal.timeout(5000))
+export async function listarModelosLocais(porta = 1234, sinal?: AbortSignal): Promise<string[]> {
+  const prazo = AbortSignal.timeout(5000)
+  const bruto = await solicitar(porta, sinal ? AbortSignal.any([sinal, prazo]) : prazo)
   let resposta: unknown
   try {
     resposta = JSON.parse(bruto)

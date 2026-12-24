@@ -269,8 +269,8 @@ export function PapeisDoProjeto({
 
       {rascunho.construtor === 'local' && (
         <p role="note" className="papeis-aviso">
-          Construtor local experimental: requer o Codex CLI instalado e um modelo com suporte a ferramentas. Ele poderá
-          escrever nos arquivos do projeto. Revisores remotos podem enviar o diff aos provedores deles.
+          O Construtor local usa o LM Studio diretamente. Você confere cada proposta antes de escrever no arquivo.
+          Pedir revisão envia o diff aos Revisores remotos.
         </p>
       )}
 
@@ -279,8 +279,9 @@ export function PapeisDoProjeto({
       )}
       {mudou && !ocupado && (
         <p className="papeis-aviso">
-          Aplicar reinicia a sessão do projeto: o terminal{papeis.construtor === 'claude' ? ' e o chat' : ''} atuais são
-          encerrados. O histórico de Tarefas e Vereditos permanece.
+          Aplicar reinicia a sessão do projeto. {papeis.construtor === 'local'
+            ? 'Propostas pendentes serão descartadas.'
+            : 'O terminal atual será encerrado.'} O histórico de Tarefas e Vereditos permanece.
         </p>
       )}
       {erro && <p className="papeis-erro">{erro}</p>}

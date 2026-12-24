@@ -11,7 +11,7 @@ import { lerArquivoProjeto, listarEntradaPasta } from './arquivos-projeto'
 import { prepararAgente } from './assinaturas'
 import { listarComandos } from './catalogo-comandos'
 import { prepararChat, type ChatSessao } from './chat'
-import { prepararConstrutorLocal } from './construtor-local'
+import { criarConstrutorLocal } from './construtor-local'
 import { criarEncerramento } from './encerramento'
 import { criarValidadorRemetente, urlRendererDev } from './ipc-seguro'
 import { iniciarServidorMcpLocal, type EntradaPedirRevisao, type ServidorMcpLocal } from './mcp-servidor'
@@ -26,7 +26,8 @@ import { validarPastaProjeto } from './validar-pasta'
 interface SessaoAtiva {
   pastaProjeto: string
   papeis: Papeis
-  terminal: TerminalClaude
+  terminal?: TerminalClaude
+  local?: ReturnType<typeof criarConstrutorLocal>
   /** Só existem com o Claude como Construtor (ADR 0005). */
   chatSessao?: ChatSessao
   servidorMcp?: ServidorMcpLocal
@@ -75,7 +76,8 @@ function encerrarSessao(): void {
   sessaoAtiva = undefined
   if (!atual) return
   atual.orquestrador.encerrar()
-  atual.terminal.encerrar()
+  atual.terminal?.encerrar()
+  atual.local?.encerrar()
   atual.chatSessao?.encerrar()
   void atual.servidorMcp?.encerrar()
 }
@@ -188,7 +190,7 @@ async function iniciarSessao(
     }
   }
 
-  // Só o Claude tem MCP e chat (ADR 0004); os demais usam terminal e revisão manual (ADRs 0005 e 0007).
+  // Só o Claude tem MCP e chat (ADR 0004); os demais usam revisão manual.
   const ehClaude = papeis.construtor === 'claude'
   const servidorMcp = ehClaude
     ? await iniciarServidorMcpLocal({
@@ -213,15 +215,19 @@ async function iniciarSessao(
 
   let chatSessao: ChatSessao | undefined
   let terminal: TerminalClaude | undefined
-  // Todo Construtor passa por aqui a cada início e reinício: login de assinatura (ou presença do
-  // modelo local) e ambiente limpo.
   const { construtor, modeloLocal } = papeis
-  const prepararLancamento = () =>
-    construtor === 'local'
-      ? prepararConstrutorLocal(modeloLocal, pastaProjeto, join(app.getPath('userData'), 'codex-local'))
-      : prepararAgente(construtor, pastaProjeto)
+  let local: SessaoAtiva['local']
   try {
-    if (servidorMcp) {
+    if (construtor === 'local') {
+      local = criarConstrutorLocal(pastaProjeto, modeloLocal, (uso) => {
+        if (geracao !== geracaoSessao) return
+        repo.registrarConsumo({
+          id: randomUUID(), agente: 'local', projeto: pastaProjeto, criadoEm: new Date().toISOString(),
+          tokensEntrada: uso.entrada, tokensSaida: uso.saida, tokensTotal: uso.total, estimativa: uso.estimativa
+        })
+        agendarEmissaoConsumo(web)
+      })
+    } else if (servidorMcp) {
       // Id próprio da sessão, para o chat saber qual registro acompanhar (ADR 0004).
       const sessionId = randomUUID()
       const promptConstrutor = construirPromptConstrutor({ pastaProjeto, modoProvaPonte: false })
@@ -243,7 +249,7 @@ async function iniciarSessao(
         ['--session-id', sessionId, ...argsComuns],
         {
           validar,
-          prepararLancamento,
+          prepararLancamento: () => prepararAgente(construtor, pastaProjeto),
           argsReinicio: () => {
             const id = chatSessao!.sessaoAtual()
             const registro = join(pastaDoRegistro(homedir(), pastaProjeto), `${id}.jsonl`)
@@ -261,25 +267,24 @@ async function iniciarSessao(
         validar,
         rotulo: ROTULO_AGENTE[papeis.construtor],
         habilitarChat: false,
-        prepararLancamento,
-        ...(construtor === 'local'
-          ? { dicaFalha: 'Confira o LM Studio e o Codex CLI e use Reiniciar, ou configure os papéis.' }
-          : {})
+        prepararLancamento: () => prepararAgente(construtor, pastaProjeto)
       })
     }
   } catch (erro) {
     terminal?.encerrar()
+    local?.encerrar()
     chatSessao?.encerrar()
     orquestrador.encerrar()
     await servidorMcp?.encerrar()
     throw erro
   }
 
-  encerramento.marcarTerminal()
+  if (terminal) encerramento.marcarTerminal()
   sessaoAtiva = {
     pastaProjeto,
     papeis,
     terminal,
+    local,
     ...(chatSessao ? { chatSessao } : {}),
     ...(servidorMcp ? { servidorMcp } : {}),
     orquestrador,
@@ -297,6 +302,20 @@ function registrarHandlersIpc(
     ipcMain.removeHandler(canal)
     ipcMain.handle(canal, fn)
   }
+
+  function construtorLocal(e: IpcMainInvokeEvent) {
+    if (!validar(e) || !sessaoAtiva?.local) throw new Error('Construtor local indisponível.')
+    return sessaoAtiva.local
+  }
+
+  limparERegistrar('local:gerar', (e, tarefa: unknown, caminho: unknown) =>
+    construtorLocal(e).gerar(tarefa, caminho))
+  limparERegistrar('local:cancelar', (e) => construtorLocal(e).cancelar())
+  limparERegistrar('local:aplicar', (e, id: unknown) => {
+    const local = construtorLocal(e)
+    if (sessaoAtiva?.orquestrador.ocupado()) throw new Error('Conclua a Rodada ou o Impasse antes de aplicar.')
+    local.aplicar(id)
+  })
 
   limparERegistrar('comandos:listar', (e) => {
     if (!validar(e) || !sessaoAtiva) return []

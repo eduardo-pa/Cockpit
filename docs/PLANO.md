@@ -1,8 +1,8 @@
 # Plano de construção — Cockpit v1
 
-**Versão 1.1.0 para Windows x64 em validação.** A sequência abaixo registra o plano de construção. Consulte o [guia de testes](TESTES.md), os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md) e o [Construtor local e a reserva](adr/0007-construtor-local-e-reserva.md).
+**Versão 1.1.1 para Windows x64 em validação.** A sequência abaixo registra o plano de construção. Consulte o [guia de testes](TESTES.md), os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md), a [reserva](adr/0007-construtor-local-e-reserva.md) e o [Construtor local nativo](adr/0008-construtor-local-nativo.md).
 
-A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 a 14 cobrem a nova versão.
+A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 a 14 cobrem a versão 1.1.0. A etapa 15 registra a mudança na 1.1.1.
 
 ## Etapa 0 — Pré-requisitos
 
@@ -116,4 +116,10 @@ A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 
 ## Etapa 14 — Instalador 1.1.0
 
 - Em 23/12/2026, a verificação de tipos e os 318 testes passaram. O instalador Windows x64 foi gerado e o pacote passou em `npm.cmd run verificar:pacote`. O Electron carregou o conteúdo empacotado com um SQLite temporário e mostrou o Construtor local, a reserva selecionada, a revisão manual e a comparação dos Revisores.
-- Falta testar a instalação e o [Construtor local](TESTES.md#construtor-local-experimental) com o modelo real antes de publicar a versão.
+- Nas duas tentativas reais de criar uma página, o Qwen encerrou a resposta sem chamar ferramentas. O [ADR 0008](adr/0008-construtor-local-nativo.md) substitui essa integração.
+
+## Etapa 15 — Construtor local nativo na versão 1.1.1
+
+- O humano escolhe o arquivo, pede uma proposta e confere o conteúdo antes de aplicar. A revisão continua manual. Veja o [roteiro de teste](TESTES.md#construtor-local-experimental).
+- Em 23/12/2026, o Qwen 2.5 Coder 14B corrigiu uma soma, criou uma página HTML e alterou o título em uma pasta temporária. No Electron com o conteúdo empacotado e SQLite temporário, o pedido “faz uma landing page” consumiu 135 tokens de entrada e 448 de saída. A prévia não criou arquivos. Após aplicar, o arquivo coincidiu com a prévia e apareceu na árvore.
+- Falta validar a instalação do novo pacote antes de publicar.

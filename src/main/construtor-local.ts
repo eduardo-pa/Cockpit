@@ -1,95 +1,138 @@
-import { mkdirSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { closeSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import {
+  LIMITE_ARQUIVO_LOCAL, pedidoLocal, validarConteudoLocal, validarDestinoLocal, validarTextoLocal, type PropostaLocal
+} from '../domain/construtor-local'
 import { modeloLocalValido } from '../domain/papeis'
-import { resolverAgente } from './assinaturas'
-import { listarModelosLocais } from './revisores/local'
+import { lerRespostaLocal, type UsoTokens } from '../domain/revisor'
+import { listarModelosLocais, solicitar } from './revisores/local'
 
-const ENDPOINT_LOCAL = 'http://127.0.0.1:1234/v1'
-
-/**
- * Lista do que é herdado: só o necessário para o Windows e as ferramentas do projeto.
- * Chaves, proxies, provedores e a configuração de outros Agentes ficam de fora por construção.
- */
-const VARIAVEIS_HERDADAS = new Set(
-  [
-    'ALLUSERSPROFILE', 'APPDATA', 'COMMONPROGRAMFILES', 'COMMONPROGRAMFILES(X86)', 'COMMONPROGRAMW6432',
-    'COMPUTERNAME', 'COMSPEC', 'HOMEDRIVE', 'HOMEPATH', 'LANG', 'LC_ALL', 'LOCALAPPDATA', 'NUMBER_OF_PROCESSORS',
-    'OS', 'PATH', 'PATHEXT', 'PROCESSOR_ARCHITECTURE', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)',
-    'PROGRAMW6432', 'PSMODULEPATH', 'PUBLIC', 'SYSTEMDRIVE', 'SYSTEMROOT', 'TEMP', 'TMP', 'USERDOMAIN',
-    'USERNAME', 'USERPROFILE', 'WINDIR'
-  ]
-)
-
-export function ambienteConstrutorLocal(
-  pastaCodexHome: string,
-  env: NodeJS.ProcessEnv = process.env
-): NodeJS.ProcessEnv {
-  const herdado = Object.fromEntries(
-    Object.entries(env).filter(([chave]) => VARIAVEIS_HERDADAS.has(chave.toUpperCase()))
-  )
-  return {
-    ...herdado,
-    CODEX_HOME: pastaCodexHome,
-    CODEX_OSS_BASE_URL: ENDPOINT_LOCAL,
-    // Impede que um proxy do sistema intercepte a conexão com o servidor local.
-    NO_PROXY: '127.0.0.1,localhost',
-    NoDefaultCurrentDirectoryInExePath: '1'
+/** Cada componente deve existir sem links, salvo o arquivo final em uma criação. */
+function lerBase(raiz: string, caminho: string): string | null {
+  if (realpathSync.native(raiz) !== raiz) throw new Error('A pasta do projeto mudou. Abra o projeto de novo.')
+  const partes = caminho.split('/')
+  let alvo = raiz
+  for (const [i, nome] of partes.entries()) {
+    alvo = join(alvo, nome)
+    const stat = lstatSync(alvo, { throwIfNoEntry: false })
+    const ultimo = i === partes.length - 1
+    if (!stat && ultimo) return null
+    if (!stat) throw new Error('Escolha uma pasta existente no projeto.')
+    if (stat.isSymbolicLink() || realpathSync.native(alvo).toLowerCase() !== alvo.toLowerCase()) {
+      throw new Error('O Construtor local não segue links nem atalhos.')
+    }
+    if (!ultimo && !stat.isDirectory()) throw new Error('A pasta informada é inválida.')
+    if (ultimo && (!stat.isFile() || stat.nlink !== 1 || stat.size > LIMITE_ARQUIVO_LOCAL * 4)) {
+      throw new Error('Escolha um arquivo de texto pequeno, sem links.')
+    }
   }
+  const texto = readFileSync(alvo, 'utf8')
+  validarTextoLocal(texto)
+  return texto
 }
 
-export interface DependenciasConstrutorLocal {
-  resolver?: typeof resolverAgente
-  listarModelos?: () => Promise<string[]>
-  criarPasta?: (caminho: string) => void
-  env?: NodeJS.ProcessEnv
+function gravar(raiz: string, proposta: PropostaLocal): void {
+  const { caminho, anterior, conteudo } = proposta
+  const alvo = join(raiz, caminho)
+  const conferirBase = (): void => {
+    if (lerBase(raiz, caminho) !== anterior) {
+      throw new Error('O arquivo mudou desde a leitura. Descarte esta proposta e gere outra.')
+    }
+  }
+  conferirBase()
+  const temporario = join(dirname(alvo), '.cockpit-' + randomUUID() + '.tmp')
+  const fd = openSync(temporario, 'wx')
+  let limpar = true
+  try {
+    try {
+      writeFileSync(fd, conteudo)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    conferirBase()
+    // A criação por link falha se outro processo já criou o destino.
+    if (anterior === null) {
+      try {
+        linkSync(temporario, alvo)
+      } catch (erro) {
+        if ((erro as NodeJS.ErrnoException).code === 'EEXIST') {
+          throw new Error('O arquivo mudou desde a leitura. Descarte esta proposta e gere outra.')
+        }
+        throw erro
+      }
+    } else {
+      renameSync(temporario, alvo)
+      limpar = false
+    }
+  } finally {
+    if (limpar) {
+      try {
+        unlinkSync(temporario)
+      } catch {
+        // Não mascara o erro original caso o temporário já tenha sumido.
+      }
+    }
+  }
+  if (lerBase(raiz, caminho) !== conteudo) throw new Error('Confira o arquivo. A leitura após a gravação divergiu.')
 }
 
-/**
- * Abre o Codex CLI interativo apenas como ferramenta do modelo local (ADR 0007):
- * sem login de assinatura e, se o modelo não estiver disponível, sem substituição.
- */
-export async function prepararConstrutorLocal(
+export function criarConstrutorLocal(
+  pasta: string,
   modelo: string | undefined,
-  pastaProjeto: string,
-  pastaCodexHome: string,
-  deps: DependenciasConstrutorLocal = {}
-): Promise<{ arquivo: string; args: string[]; env: NodeJS.ProcessEnv }> {
-  if (!modeloLocalValido(modelo)) throw new Error('Configure o modelo do Agente local em Papéis.')
-  // Consulta a cada início e reinício: o Codex poderia tentar baixar um modelo ausente.
-  const modelos = await (deps.listarModelos ?? listarModelosLocais)()
-  if (!modelos.includes(modelo)) {
-    throw new Error(`O modelo "${modelo}" não está disponível no LM Studio. Carregue-o ou escolha outro em Papéis.`)
+  aoConsumir: (uso: UsoTokens) => void,
+  porta = 1234
+) {
+  const raiz = realpathSync.native(pasta)
+  let pendente: PropostaLocal | undefined
+  let gerando: AbortController | undefined
+  let encerrado = false
+
+  function cancelar(): void {
+    gerando?.abort()
+    pendente = undefined
   }
-  const comando = (deps.resolver ?? resolverAgente)('codex', pastaProjeto)
-  // O Codex exige que a pasta de CODEX_HOME exista.
-  ;(deps.criarPasta ?? ((caminho: string) => void mkdirSync(caminho, { recursive: true })))(pastaCodexHome)
+
   return {
-    arquivo: comando.arquivo,
-    args: [
-      ...comando.args,
-      '--oss',
-      '--local-provider',
-      'lmstudio',
-      '--model',
-      modelo,
-      // Precede um `model_provider` vindo da configuração do projeto.
-      '-c',
-      'model_provider=lmstudio',
-      // Só no modo local: sem busca web nem subagentes, e com o contexto mais leve.
-      '-c',
-      'web_search=disabled',
-      '-c',
-      'features.multi_agent=false',
-      '-c',
-      'features.goals=false',
-      '-c',
-      'features.hooks=false',
-      '-c',
-      'features.plugins=false',
-      '--sandbox',
-      'workspace-write',
-      '--ask-for-approval',
-      'on-request'
-    ],
-    env: ambienteConstrutorLocal(pastaCodexHome, deps.env)
+    async gerar(tarefa: unknown, destino: unknown): Promise<PropostaLocal> {
+      if (encerrado) throw new Error('Sessão encerrada.')
+      if (gerando) throw new Error('Aguarde a geração atual.')
+      if (!modeloLocalValido(modelo)) throw new Error('Configure o modelo do Agente local em Papéis.')
+      pendente = undefined
+      const caminho = validarDestinoLocal(destino)
+      const anterior = lerBase(raiz, caminho)
+      const corpo = pedidoLocal(modelo, tarefa, caminho, anterior)
+      gerando = new AbortController()
+      const prazo = AbortSignal.timeout(180_000)
+      const sinal = AbortSignal.any([gerando.signal, prazo])
+      try {
+        const modelos = await listarModelosLocais(porta, sinal)
+        if (!modelos.includes(modelo)) throw new Error('O modelo escolhido não está disponível no LM Studio. Confira os Papéis.')
+        const resposta = await solicitar(porta, sinal, corpo)
+        sinal.throwIfAborted()
+        const { texto, uso } = lerRespostaLocal(resposta, modelo)
+        if (uso) aoConsumir(uso)
+        const conteudo = validarConteudoLocal(texto, caminho, anterior)
+        pendente = { id: randomUUID(), caminho, anterior, conteudo }
+        return { ...pendente }
+      } catch (erro) {
+        if (gerando.signal.aborted) throw new Error('Geração cancelada.')
+        if (prazo.aborted) throw new Error('O LM Studio excedeu três minutos. Tente uma Tarefa menor.')
+        throw erro
+      } finally {
+        gerando = undefined
+      }
+    },
+    aplicar(id: unknown): void {
+      if (!pendente || pendente.id !== id) throw new Error('Proposta expirada. Gere outra proposta.')
+      gravar(raiz, pendente)
+      pendente = undefined
+    },
+    cancelar,
+    encerrar(): void {
+      encerrado = true
+      cancelar()
+    }
   }
 }

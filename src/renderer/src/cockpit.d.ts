@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type { ResumoConsumo } from '../../domain/consumo'
+import type { PropostaLocal } from '../../domain/construtor-local'
 import type { Papeis } from '../../domain/papeis'
 import type { Tarefa } from '../../domain/rodadas'
 import type { ConteudoArquivoProjeto, EntradaPasta } from '../../main/arquivos-projeto'
@@ -14,6 +15,11 @@ type Cancelar = () => void
 declare global {
   interface Window {
     cockpit: {
+      local: {
+        gerar(tarefa: string, caminho: string): Promise<PropostaLocal>
+        aplicar(id: string): Promise<void>
+        cancelar(): Promise<void>
+      }
       terminal: {
         pronto(cols: number, rows: number): void
         reiniciar(cols: number, rows: number): Promise<{ ok: boolean; motivo?: string }>

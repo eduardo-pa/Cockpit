@@ -46,7 +46,7 @@ npm.cmd run dist:win
 npm.cmd run verificar:pacote
 ```
 
-O primeiro comando gera `dist\Cockpit-Windows\Cockpit-Setup-1.1.0.exe` e recria `win-unpacked` na mesma pasta. Feche o Cockpit aberto a partir dessa pasta antes de executar. A versão vem do `package.json`.
+O primeiro comando gera `dist\Cockpit-Windows\Cockpit-Setup-1.1.1.exe` e recria `win-unpacked` na mesma pasta. Feche o Cockpit aberto a partir dessa pasta antes de executar. A versão vem do `package.json`.
 
 O segundo confere o pacote descompactado, verifica a presença e o cabeçalho do instalador e calcula seu SHA256. Para outra pasta de saída, use `npm.cmd run verificar:pacote -- dist/Cockpit-Teste-Extra`. A instalação e o fluxo abaixo ainda precisam ser testados.
 
@@ -58,7 +58,7 @@ Confira:
 4. Repita a instalação em modo silencioso com o Cockpit aberto. Não há aviso nem pergunta, e o código de saída é 2.
 
    ```powershell
-   (Start-Process .\dist\Cockpit-Windows\Cockpit-Setup-1.1.0.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
+   (Start-Process .\dist\Cockpit-Windows\Cockpit-Setup-1.1.1.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
    ```
 
 5. Desinstale com o programa fechado. O histórico e os Papéis em `%APPDATA%` continuam lá.
@@ -163,7 +163,7 @@ Sem alterações, a revisão responde que não há nenhuma mudança.
 
 ### Revisor local experimental
 
-Use a versão 1.1.0 e o projeto temporário da seção 3. A versão 1.0.0 não reconhece a configuração local.
+Use a versão 1.1.1 e o projeto temporário da seção 3. A versão 1.0.0 não reconhece a configuração local.
 
 1. Inicie o servidor do LM Studio em `127.0.0.1:1234` com um modelo local que aceite JSON Schema. Registre o identificador, o hardware e o tamanho do contexto.
 2. Em **Papéis**, marque **Configurar Agente local (LM Studio)**. Clique em **Consultar modelos**. Confira que apenas a consulta à lista ocorreu e que nenhum modelo foi escolhido automaticamente. Selecione o identificador e confira se **Agente local** aparece nos três Papéis. Escolha o Papel de Revisor principal, deixe a reserva e **Sempre chamar os dois Revisores** desmarcadas e confirme a troca.
@@ -173,11 +173,11 @@ Use a versão 1.1.0 e o projeto temporário da seção 3. A versão 1.0.0 não r
 
 ### Construtor local experimental
 
-1. Inicie o LM Studio na porta 1234 e carregue um modelo com suporte a ferramentas. Confira se `codex --help` mostra `--oss` e `--local-provider`.
-2. Use a pasta temporária da seção 3. Troque a soma por uma subtração em `soma.js`. Escolha **Agente local** como Construtor. Confira o identificador e o provedor LM Studio no terminal. Só aceite permissões após conferir a pasta e a ação solicitada.
-3. Peça no terminal “Corrija a função soma em soma.js para somar os dois números. Não faça commit.” Confira a edição em **Diff** e rode `git diff -- soma.js` na pasta temporária. Se o terminal indicar somente leitura, confira a configuração do sandbox do Codex. Se faltar contexto, ajuste a janela no LM Studio conforme a memória disponível.
-4. Verifique se há revisão manual e se o chat do Claude está ausente. Os Revisores serão remotos. Só peça a revisão se quiser enviar o diff e consumir cota.
-5. Pare o servidor, encerre a sessão do CLI e clique em **Reiniciar**. Deve aparecer o aviso de falha local sem substituição. Religue o servidor antes de tentar de novo.
+1. Inicie o LM Studio na porta 1234 com um modelo que aceite JSON Schema. Na pasta temporária da seção 3, escolha **Agente local** como Construtor. Confira o identificador no topo e a ausência de terminal.
+2. Em uma pasta sem `index.html`, peça “faz uma landing page”. Clique em **Gerar proposta**. Verifique que a prévia é exibida como texto e o arquivo continua ausente. Descarte, gere de novo e aplique. Confira o HTML gravado, a árvore de arquivos e o consumo em **Limites**.
+3. Troque a soma por uma subtração em `soma.js`. Selecione o arquivo, clique em **Usar soma.js** e peça “Corrija a função soma para somar os dois números”. Confira a aba **Diferenças** e alterne para **Arquivo completo** (com **Conteúdo atual**) antes de aplicar. Edite o arquivo por fora antes de aplicar. O Cockpit deve preservar a edição e pedir uma nova proposta. Gere novamente, aplique e confira o diff.
+4. Confirme que a revisão permanece manual. Só peça uma Rodada se quiser enviar o diff aos Revisores remotos e consumir cota.
+5. Cancele uma geração. Desligue o servidor e tente gerar de novo. Verifique a mensagem de falha local e confirme que não houve troca de Agente nem gravação.
 
 ### Reserva e desempenho
 
@@ -194,7 +194,7 @@ Use a versão 1.1.0 e o projeto temporário da seção 3. A versão 1.0.0 não r
 - A aba **Limites** soma os tokens que os CLIs informam ou estimam. Não é saldo nem cota.
 - O seletor de escopo da aba começa em **Este projeto** (a pasta da sessão ativa). **Todos** soma tudo o que o Cockpit registrou, de qualquer pasta. Os períodos são hoje e os últimos 7 dias (hoje incluído), no horário local.
 - Para testar, gere consumo em duas pastas e troque entre elas: **Este projeto** mostra só o da pasta aberta e **Todos**, a soma. Caixa, tipo de barra e barra final não separam projetos; subpastas e pastas de nome parecido contam à parte.
-- Cobertura: o que o Cockpit observa do Claude como Construtor (estimativa) e o uso informado nas revisões. Ficam de fora o terminal do Codex ou agy como Construtor e o uso feito fora do Cockpit.
+- Cobertura: o que o Cockpit observa do Claude como Construtor (estimativa) e o uso informado nas revisões e nas propostas do Construtor local. Ficam de fora o terminal do Codex ou agy como Construtor e o uso feito fora do Cockpit.
 - Um caminho relativo em `COCKPIT_PROJETO` é convertido em absoluto, e essa é a chave de consumo, Histórico e Papéis. Registros antigos gravados com caminho relativo são ambíguos e não são migrados: o consumo deles aparece só em **Todos**, e o Histórico e os Papéis gravados assim não aparecem na pasta absoluta.
 - Uso exibido pelo Codex ou agy não prova plano pago nem ausência de cobrança extra. Confira no site do provedor.
 - Rodadas com Revisores remotos consomem cota. Teste com diffs pequenos.
