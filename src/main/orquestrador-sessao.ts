@@ -4,7 +4,7 @@ import { lstatSync, unlinkSync, mkdirSync, renameSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { PAPEIS_PADRAO, type Papeis } from '../domain/papeis'
 import type { NomeAgente, ParecerRevisor, RevisorPort } from '../domain/revisor'
-import { OrquestradorRodadas, type DiffCalculado, type Tarefa, type Veredito } from '../domain/rodadas'
+import { OrquestradorRodadas, type DiffCalculado, type Tarefa, type TipoVeredito, type Veredito } from '../domain/rodadas'
 import { acrescentarVeredito } from '../domain/vereditos'
 import { lerArquivoProjeto } from './arquivos-projeto'
 import type { EntradaPedirRevisao } from './mcp-servidor'
@@ -24,6 +24,8 @@ export interface OpcoesOrquestradorSessao {
   obterDiff?: (sinal?: AbortSignal) => Promise<DiffCalculado>
   obterIdentificacao?: (sinal?: AbortSignal) => Promise<string>
   limiteRodadas?: number
+  /** Vereditos anteriores guardados pelo Cockpit; nunca vêm de um arquivo do projeto (ADR 0009). */
+  lerVereditos?: () => string | undefined
   aoAtualizar?: (tarefa: Tarefa) => void
   aoRegistrarParecer?: (tarefa: Tarefa, rodada: number, parecer: ParecerRevisor) => void
 }
@@ -32,7 +34,7 @@ export interface OrquestradorSessao {
   pedirRevisao(entrada: EntradaPedirRevisao): Promise<string>
   verificarCommit(tarefaId?: string): Promise<string>
   obterTarefaAtiva(): Tarefa | undefined
-  responderVeredito(tarefaId: string, decisao: string): Promise<{ ok: boolean; motivo?: string }>
+  responderVeredito(tarefaId: string, decisao: string, tipo: TipoVeredito): Promise<{ ok: boolean; motivo?: string }>
   /** Há pedido de revisão em andamento (inclui Impasse aguardando Veredito). */
   ocupado(): boolean
   encerrar(): void
@@ -73,6 +75,7 @@ function lerOpcional(pastaProjeto: string, relativo: string): string | undefined
 }
 
 type Registro = { registroEsperado: string; registroAnterior: string }
+type VereditoEmitido = Veredito & { tipo: TipoVeredito }
 
 function gravarVereditoAtomico(pastaProjeto: string, tarefa: Tarefa, veredito: Veredito): Registro {
   const dirDocs = join(pastaProjeto, 'docs')
@@ -88,6 +91,7 @@ function gravarVereditoAtomico(pastaProjeto: string, tarefa: Tarefa, veredito: V
     critica: tarefa.critica,
     decisao: veredito.decisao,
     criadoEm: veredito.emitidoEm,
+    ...(veredito.tipo ? { tipo: veredito.tipo } : {}),
     idVeredito
   })
   writeFileSync(tmp, novo, { encoding: 'utf8', flag: 'wx' })
@@ -116,7 +120,7 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
   let pedidosEmCurso = 0
   let gravandoVeredito = false
   let esperaVeredito:
-    | { tarefa: Tarefa; resolver: (v: Veredito & Registro) => void; rejeitar: (e: Error) => void }
+    | { tarefa: Tarefa; resolver: (v: VereditoEmitido & Registro) => void; rejeitar: (e: Error) => void }
     | undefined
 
   const obterDiff = opcoes.obterDiff ?? ((sinal?: AbortSignal) => obterDiffProjeto(opcoes.pastaProjeto, sinal))
@@ -135,9 +139,10 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
     obterDiff: () => obterDiff(controlador.signal),
     obterIdentificacao: () => obterIdentificacao(controlador.signal),
     lerAgentsMd: async () => lerOpcional(opcoes.pastaProjeto, 'AGENTS.md'),
-    lerVereditosMd: async () => lerOpcional(opcoes.pastaProjeto, 'docs/vereditos.md'),
+    lerVereditos: async () => opcoes.lerVereditos?.(),
+    lerRegistroVereditos: async () => lerOpcional(opcoes.pastaProjeto, 'docs/vereditos.md'),
     aguardarVeredito: (tarefa) =>
-      new Promise<Veredito & Registro>((resolve, reject) => {
+      new Promise<VereditoEmitido & Registro>((resolve, reject) => {
         if (controlador.signal.aborted) {
           reject(new Error('Sessão encerrada antes do Veredito.'))
           return
@@ -195,7 +200,7 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
       return `DIVERGENTE: houve mudança após o Acordo; chame pedir_revisao antes do commit. ${LIMITE_GARANTIA_COMMIT}`
     },
     obterTarefaAtiva: () => orquestrador.obterTarefaAtiva(),
-    async responderVeredito(tarefaId, decisao) {
+    async responderVeredito(tarefaId, decisao, tipo) {
       if (!esperaVeredito || esperaVeredito.tarefa.id !== tarefaId) {
         return { ok: false, motivo: 'Não há Impasse pendente para esta tarefa.' }
       }
@@ -212,7 +217,7 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
 
       gravandoVeredito = true
       const alvo = esperaVeredito
-      const veredito: Veredito = { decisao: texto, emitidoEm: new Date().toISOString() }
+      const veredito: VereditoEmitido = { tipo, decisao: texto, emitidoEm: new Date().toISOString() }
       let registro: Registro
       try {
         registro = gravarVereditoAtomico(opcoes.pastaProjeto, alvo.tarefa, veredito)

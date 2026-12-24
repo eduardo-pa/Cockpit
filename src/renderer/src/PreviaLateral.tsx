@@ -276,7 +276,11 @@ export function PreviaLateral({
 
                 {tarefa.veredito && (
                   <div className="ins-veredito">
-                    <div className="ins-rotulo">Veredito do humano</div>
+                    <div className="ins-rotulo">
+                      Veredito do humano
+                      {tarefa.veredito.tipo === 'aprovar' && ' · aprovou o código'}
+                      {tarefa.veredito.tipo === 'mudar' && ' · exigiu mudanças'}
+                    </div>
                     <p>{tarefa.veredito.decisao}</p>
                   </div>
                 )}

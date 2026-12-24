@@ -6,6 +6,7 @@ import {
   type DiffCalculado,
   type PortasOrquestrador,
   type Tarefa,
+  type TipoVeredito,
   type Veredito
 } from './rodadas'
 
@@ -48,8 +49,9 @@ function criarPortas(overrides: Partial<PortasOrquestrador> = {}): {
     obterDiff: vi.fn(async () => diffValido),
     obterIdentificacao: vi.fn(async () => 'hash-1'),
     lerAgentsMd: vi.fn(async () => 'AGENTS'),
-    lerVereditosMd: vi.fn(async () => undefined),
-    aguardarVeredito: vi.fn(async () => ({ decisao: 'Seguir abordagem A', emitidoEm: '2026-12-22T03:00:00Z' })),
+    lerVereditos: vi.fn(async () => undefined),
+    lerRegistroVereditos: vi.fn(async () => undefined),
+    aguardarVeredito: vi.fn(async () => ({ tipo: 'aprovar' as const, decisao: 'Seguir abordagem A', emitidoEm: '2026-12-22T03:00:00Z' })),
     ...overrides
   }
   return { portas, principal, secundario }
@@ -390,7 +392,7 @@ describe('OrquestradorRodadas', () => {
   })
 
   it('bloqueia segunda chamada concorrente enquanto há Impasse pendente', async () => {
-    let resolverVeredito: ((v: Veredito) => void) | undefined
+    let resolverVeredito: ((v: Veredito & { tipo: TipoVeredito }) => void) | undefined
     let avisarImpasse: (() => void) | undefined
     const emImpasse = new Promise<void>((resolve) => {
       avisarImpasse = resolve
@@ -398,7 +400,7 @@ describe('OrquestradorRodadas', () => {
     const { portas, principal } = criarPortas({
       limiteRodadas: 1,
       aguardarVeredito: () =>
-        new Promise<Veredito>((resolve) => {
+        new Promise<Veredito & { tipo: TipoVeredito }>((resolve) => {
           resolverVeredito = resolve
           avisarImpasse?.()
         })
@@ -409,7 +411,7 @@ describe('OrquestradorRodadas', () => {
     const p1 = orq.pedirRevisao({ tarefa: 'T7', resumoMudanca: 'R' })
     await emImpasse
     await expect(orq.pedirRevisao({ tarefa: 'T7', resumoMudanca: 'R2' })).rejects.toThrow(/Já existe uma Rodada/)
-    resolverVeredito?.({ decisao: 'Ok', emitidoEm: '2026-12-22T03:00:00Z' })
+    resolverVeredito?.({ tipo: 'aprovar' as const, decisao: 'Ok', emitidoEm: '2026-12-22T03:00:00Z' })
     const r1 = await p1
     expect(r1.tarefa.estado).toBe('acordo')
   })
@@ -442,7 +444,7 @@ describe('OrquestradorRodadas', () => {
     const { portas, principal } = criarPortas({
       aoAtualizar: (t) => { historico.push(JSON.stringify(t)) },
       lerAgentsMd: async () => 'token=EXAMPLE_AGENTS_VALUE\nAuthorization: Bearer EXAMPLE_TOKEN_VALUE',
-      lerVereditosMd: async () => 'password: |\n  EXAMPLE_DOC_VALUE\n  EXAMPLE_DOC_SECOND_VALUE'
+      lerVereditos: async () => 'password: |\n  EXAMPLE_DOC_VALUE\n  EXAMPLE_DOC_SECOND_VALUE'
     })
     vi.mocked(principal.revisar).mockResolvedValueOnce({
       ...parecerBloqueante('agy', 'token=EXAMPLE_FINDING_VALUE'),
@@ -470,5 +472,27 @@ describe('OrquestradorRodadas', () => {
     expect(resposta.tarefa.estado).toBe('erro_revisor')
     expect(orq.obterTarefaAtiva()?.identificacaoAcordo).toBeUndefined()
     expect(resposta.tarefa.rodadas[0]?.status).toBe('falhou')
+  })
+})
+
+describe('Veredito que exige mudanças', () => {
+  it('não libera o código, guarda o Veredito na Rodada e volta ao Impasse se os Bloqueantes persistirem', async () => {
+    const { portas, principal } = criarPortas({
+      limiteRodadas: 1,
+      aguardarVeredito: vi.fn(async () => ({ tipo: 'mudar' as const, decisao: 'Trate o erro', emitidoEm: '2026-12-24T00:00:00Z' }))
+    })
+    vi.mocked(principal.revisar).mockResolvedValue(parecerBloqueante('agy', 'P'))
+    const orq = new OrquestradorRodadas(portas)
+    const pedido = { tarefa: 'T', resumoMudanca: 'R' }
+
+    const r1 = await orq.pedirRevisao(pedido)
+    expect(r1.tarefa.estado).toBe('em_andamento')
+    expect(r1.tarefa.identificacaoAcordo).toBeUndefined()
+    expect(r1.tarefa.rodadas[0]?.veredito?.tipo).toBe('mudar')
+    expect(r1.textoConstrutor).toContain('EXIGE MUDANÇAS')
+
+    const r2 = await orq.pedirRevisao(pedido)
+    expect(r2.tarefa.rodadas).toHaveLength(2)
+    expect(portas.aguardarVeredito).toHaveBeenCalledTimes(2)
   })
 })

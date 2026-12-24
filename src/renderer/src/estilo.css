@@ -337,6 +337,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, [role='separato
 .veredito-form { display: flex; gap: 8px; align-items: flex-end; }
 .veredito-form textarea { flex: 1; resize: vertical; }
 .veredito-form button { background: var(--acento); color: var(--sobre-acento); border-color: var(--acento); font-weight: 600; }
+.veredito-form button.secundario { background: transparent; color: var(--acento); }
 
 /* Gaveta do terminal: fechada, o terminal continua montado (só fica sem altura). */
 .gaveta { flex: none; background: var(--fundo-fundo); }

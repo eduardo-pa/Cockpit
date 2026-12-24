@@ -72,7 +72,7 @@ Em **Limites → Desempenho dos Revisores**, compare chamadas concluídas, falha
 1. O Construtor muda o projeto e pede a revisão. O Cockpit calcula o diff pelo Git.
 2. Cada Revisor aponta **Bloqueantes** (impedem o Acordo) e **Sugestões** (não impedem).
 3. Se a revisão for completa, o projeto permanecer igual e não houver Bloqueantes, há **Acordo**. Se os Bloqueantes persistirem por duas Rodadas concluídas, há **Impasse**.
-4. No Impasse, você emite o **Veredito**, gravado em `docs/vereditos.md` do projeto.
+4. No Impasse, você emite o **Veredito**: **Aprovar o código atual** libera o commit; **Exigir mudanças** devolve a Tarefa ao Construtor. O Veredito fica em `docs/vereditos.md` do projeto e os Revisores o recebem a partir do banco do Cockpit ([ADR 0009](docs/adr/0009-veredito-com-tipo.md)).
 
 Com o Claude como Construtor há chat e pedido de revisão pelo próprio Agente. Para os outros Construtores, use **Revisão manual do diff atual**. Você pode copiar o parecer para o terminal do Codex ou agy ou usar as orientações em uma nova Tarefa do Construtor local.
 
@@ -81,6 +81,8 @@ Os termos estão no [glossário](GLOSSARY.md).
 ## Limitações
 
 - O Cockpit não impede commits feitos fora do fluxo. Use **Verificar antes do commit**.
+- O Cockpit não calcula o diff se a configuração Git da própria pasta definir um filtro `clean` ou `process`, pois o Git o executaria. Filtros da sua configuração global, como o Git LFS, funcionam.
+- Com o Claude trabalhando numa ferramenta, o chat não envia: pode haver um pedido de permissão no terminal.
 - Um Acordo não garante ausência de defeitos. Revise a mudança e rode os testes.
 - Diffs e arquivos grandes têm limites de tamanho. O visor mostra os primeiros 512 KiB de um arquivo, e a busca vale só para o arquivo aberto.
 - A aba **Limites** soma tokens informados ou estimados. Confira saldo, cota e cobrança no site do provedor.

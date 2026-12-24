@@ -207,3 +207,16 @@ describe('parsearSaidaAgyJson', () => {
     ).toThrow(ErroRespostaRevisor)
   })
 })
+
+describe('cercas de código dentro do parecer', () => {
+  const cerca = '`'.repeat(3)
+  const json = JSON.stringify({
+    semBloqueantes: false,
+    resumo: 'r',
+    bloqueantes: [{ titulo: 't', detalhe: `use ${cerca}ts\nx()\n${cerca} aqui`, arquivo: '', linha: 0 }],
+    sugestoes: []
+  })
+  it.each([json, `${cerca}json\n${json}\n${cerca}`, `Parecer:\n${cerca}json\n${json}\n${cerca}`])('lê a resposta %#', (texto) => {
+    expect(parsearParecerRevisor('codex', texto).bloqueantes[0]!.detalhe).toContain(cerca)
+  })
+})

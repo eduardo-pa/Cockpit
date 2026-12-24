@@ -25,7 +25,8 @@ export function construirPromptConstrutor({
         '   - Não envie o diff na mão: o Cockpit calcula o `git diff` real diretamente do repositório (índice, alterações locais e arquivos novos).',
         '   - Se houver Bloqueantes, corrija-os, rode os testes de novo e chame `pedir_revisao` para a próxima Rodada.',
         '   - Em caso de Impasse, a ferramenta pode aguardar vários minutos pelo Veredito do humano; não cancele nem contorne essa espera.',
-        '   - O Veredito do humano é diretriz incontestável: siga-o integralmente.'
+        '   - A chamada pode passar para segundo plano. Aguarde o resultado dela: não a repita, não altere arquivos e não faça commit enquanto isso.',
+        '   - O Veredito do humano é diretriz incontestável: siga-o integralmente. Se ele exigir mudanças, faça-as e chame `pedir_revisao` de novo.'
       ]
 
   const passoCommit = modoProvaPonte

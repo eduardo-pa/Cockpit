@@ -47,8 +47,9 @@ function preparar(extra: Partial<PortasOrquestrador> = {}, bloqueia = false) {
     obterDiff: async () => diff,
     obterIdentificacao: async () => 'h1',
     lerAgentsMd: async () => 'AGENTS',
-    lerVereditosMd: async () => undefined,
-    aguardarVeredito: vi.fn(async () => ({ decisao: 'Seguir', emitidoEm: '2026-12-23T00:00:00Z' })),
+    lerVereditos: async () => undefined,
+    lerRegistroVereditos: async () => undefined,
+    aguardarVeredito: vi.fn(async () => ({ tipo: 'aprovar' as const, decisao: 'Seguir', emitidoEm: '2026-12-23T00:00:00Z' })),
     aoAtualizar: (t) => {
       snapshots.push(t)
     },

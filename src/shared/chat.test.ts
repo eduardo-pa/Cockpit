@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aplicarLinhas, chatVazio } from './chat'
+import { aplicarLinhas, atualizarFerramentasPendentes, chatVazio } from './chat'
 
 // Amostras no formato do registro do Claude Code 2.1, com conteúdo fictício.
 const humano = (texto: string, extra: object = {}) =>
@@ -111,5 +111,30 @@ describe('aplicarLinhas', () => {
     expect(atualizado.itens[0]).toBe(inicial.itens[0])
     expect(atualizado.itens[1]).not.toBe(inicial.itens[1])
     expect(inicial.itens[1]?.tipo === 'ferramenta' ? inicial.itens[1].resultado : undefined).toBeUndefined()
+  })
+})
+
+describe('atualizarFerramentasPendentes', () => {
+  const linha = (o: unknown): string => JSON.stringify(o)
+  const uso = (id: string, extra = {}): string =>
+    linha({ type: 'assistant', message: { content: [{ type: 'tool_use', id }] }, ...extra })
+  const resultado = (id: string): string =>
+    linha({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] } })
+
+  it('acompanha ferramentas até o resultado, ignorando subagentes', () => {
+    const p = new Set<string>()
+    atualizarFerramentasPendentes(p, [uso('a'), uso('b'), uso('c', { isSidechain: true }), 'lixo'])
+    expect([...p]).toEqual(['a', 'b'])
+    atualizarFerramentasPendentes(p, [resultado('a')])
+    expect([...p]).toEqual(['b'])
+  })
+
+  it.each([
+    ['fim da resposta', { type: 'system', subtype: 'turn_duration' }],
+    ['mensagem nova do humano', { type: 'user', message: { content: 'segue' } }]
+  ])('zera no %s', (_nome, registro) => {
+    const p = new Set(['a'])
+    atualizarFerramentasPendentes(p, [linha(registro)])
+    expect(p.size).toBe(0)
   })
 })

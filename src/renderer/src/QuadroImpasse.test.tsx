@@ -55,14 +55,14 @@ describe('QuadroImpasse', () => {
 
     const campo = screen.getByRole('textbox') as HTMLTextAreaElement
     await user.type(campo, 'Minha decisão')
-    await user.click(screen.getByRole('button', { name: 'Emitir Veredito' }))
+    await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
 
     expect(await screen.findByText(/EISDIR/)).toBeTruthy()
     expect(campo.value).toBe('Minha decisão')
-    expect((screen.getByRole('button', { name: 'Emitir Veredito' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Aprovar o código atual' }) as HTMLButtonElement).disabled).toBe(false)
 
     // Nova tentativa chama novamente.
-    await user.click(screen.getByRole('button', { name: 'Emitir Veredito' }))
+    await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
     expect(aoEnviarVeredito).toHaveBeenCalledTimes(2)
 
     // Trocar Tarefa limpa o rascunho.
@@ -111,5 +111,19 @@ describe('QuadroImpasse', () => {
     const texto = screen.getByText(/tempo esgotado/).textContent
     expect(texto).toContain(`Oriente o Construtor ${destino} após conferir`)
     expect(texto).toContain('(coberta pela reserva ')
+  })
+})
+
+describe('QuadroImpasse: tipo do Veredito', () => {
+  it.each([
+    ['Aprovar o código atual', 'aprovar'],
+    ['Exigir mudanças', 'mudar']
+  ])('o botão "%s" envia o tipo %s', async (nome, tipo) => {
+    const user = userEvent.setup()
+    const enviar = vi.fn().mockResolvedValue({ ok: true })
+    render(<QuadroImpasse tarefa={tarefaImpasse('t9')} aoVerRevisoes={vi.fn()} aoEnviarVeredito={enviar} />)
+    await user.type(screen.getByRole('textbox'), 'Decisão')
+    await user.click(screen.getByRole('button', { name: nome }))
+    expect(enviar).toHaveBeenCalledWith('t9', 'Decisão', tipo)
   })
 })

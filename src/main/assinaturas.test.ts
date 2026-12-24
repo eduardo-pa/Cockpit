@@ -56,6 +56,7 @@ describe('prepararAgente', () => {
     expect(pronto.arquivo).toBe('C:\\Tools\\cli.exe')
     expect(pronto.args).toEqual(['--add-dir', 'E:\\GQD', '--setting-sources', ''])
     expect(pronto.env['CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD']).toBe('1')
+    expect(pronto.env['CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT']).toBe('0')
     expect(pronto.env).not.toHaveProperty('Anthropic_Api_Key')
     expect((await preparar('codex', '', 'Logged in using ChatGPT\n')).args).toContain('forced_login_method=chatgpt')
     expect((await preparar('agy', agy(0.94))).args.slice(0, 2)).toEqual(['--settings', '{"useG1Credits":false}'])

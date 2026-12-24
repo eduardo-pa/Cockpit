@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { acrescentarVeredito, contemVeredito, formatarEntradaVeredito } from './vereditos'
+import type { Tarefa, Veredito } from './rodadas'
+import { acrescentarVeredito, contemVeredito, formatarEntradaVeredito, formatarVereditosAnteriores } from './vereditos'
 
 describe('vereditos', () => {
   it('cria cabeçalho quando o arquivo ainda está vazio', () => {
@@ -61,5 +62,30 @@ describe('vereditos', () => {
     expect(contemVeredito(primeiro, 't1:r2')).toBe(true)
     const segundo = acrescentarVeredito(primeiro, ctx)
     expect(segundo).toBe(primeiro)
+  })
+})
+
+describe('formatarVereditosAnteriores', () => {
+  const tarefa = (titulo: string, extra: Partial<Tarefa>): Tarefa => ({
+    id: titulo, titulo, critica: false, estado: 'acordo', rodadas: [], criadaEm: '', atualizadaEm: '', ...extra
+  })
+  const rodada = (veredito: Veredito): Tarefa['rodadas'][number] => ({
+    numero: 1, status: 'concluida', resumoMudanca: '', arquivosDiff: [], identificacao: '', diffRevisado: '',
+    diffIncompleto: false, motivosIncompleto: [], pareceres: [], falhas: [], criadaEm: '', veredito
+  })
+
+  it('reúne os Vereditos de cada Rodada e os antigos, em ordem, sem repetir', () => {
+    const novo: Veredito = { tipo: 'mudar', decisao: 'Depois', emitidoEm: '2026-12-24T00:00:00Z' }
+    const texto = formatarVereditosAnteriores([
+      tarefa('Nova', { veredito: novo, rodadas: [rodada(novo)] }),
+      tarefa('Antiga', { veredito: { decisao: 'Antes', emitidoEm: '2026-12-01T00:00:00Z' } })
+    ])
+    expect(texto).toBe(
+      '### 2026-12-01 — Antiga\nAntes\n\n### 2026-12-24 — Nova\nTipo: Exigiu mudanças\nDepois'
+    )
+  })
+
+  it('não gera seção sem Vereditos', () => {
+    expect(formatarVereditosAnteriores([tarefa('T', {})])).toBeUndefined()
   })
 })

@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { extrairConsumoClaude, inicioDiaHoje, inicioJanelaSeteDias, montarResumoConsumo } from '../domain/consumo'
 import { PAPEIS_PADRAO, ROTULO_AGENTE, mesmosPapeis, validarPapeis, type Papeis } from '../domain/papeis'
+import { formatarVereditosAnteriores } from '../domain/vereditos'
 import { construirPromptConstrutor } from '../domain/prompt-construtor'
 import { lerArquivoProjeto, listarEntradaPasta } from './arquivos-projeto'
 import { prepararAgente } from './assinaturas'
@@ -165,6 +166,7 @@ async function iniciarSessao(
   const orquestrador = criarOrquestradorSessao({
     pastaProjeto,
     papeis,
+    lerVereditos: () => formatarVereditosAnteriores(repo.listarTarefas(pastaProjeto)),
     aoAtualizar: (tarefa) => {
       if (geracao !== geracaoSessao) return
       repo.salvarTarefa(pastaProjeto, tarefa)
@@ -251,6 +253,7 @@ async function iniciarSessao(
           validar,
           prepararLancamento: () => prepararAgente(construtor, pastaProjeto),
           argsReinicio: () => {
+            chatSessao!.esquecerPendentes()
             const id = chatSessao!.sessaoAtual()
             const registro = join(pastaDoRegistro(homedir(), pastaProjeto), `${id}.jsonl`)
             // Se o CLI saiu antes de criar o registro, ainda não existe sessão para retomar.
@@ -259,7 +262,11 @@ async function iniciarSessao(
           prepararTrocaSessao: () => chatSessao!.prepararTrocaSessao(),
           confirmarTrocaSessao: (token) => chatSessao!.confirmarTrocaSessao(token),
           cancelarTrocaSessao: (token) => chatSessao!.cancelarTrocaSessao(token),
-          aoTextoEnviado: (texto) => chatSessao!.registrarTextoEnviado(texto)
+          aoTextoEnviado: (texto) => chatSessao!.registrarTextoEnviado(texto),
+          bloqueioEnvio: () =>
+            chatSessao!.ferramentaPendente()
+              ? 'O Claude tem uma ferramenta em andamento e pode estar pedindo permissão. Responda no terminal ou aguarde.'
+              : undefined
         }
       )
     } else {
@@ -390,12 +397,12 @@ function registrarHandlersIpc(
     return repositorio.listarTarefas(sessaoAtiva.pastaProjeto)
   })
 
-  limparERegistrar('revisao:veredito', async (e, tarefaId: unknown, decisao: unknown) => {
+  limparERegistrar('revisao:veredito', async (e, tarefaId: unknown, decisao: unknown, tipo: unknown) => {
     if (!validar(e) || !sessaoAtiva) return { ok: false, motivo: 'Sessão indisponível ou não autorizada.' }
-    if (typeof tarefaId !== 'string' || typeof decisao !== 'string') {
+    if (typeof tarefaId !== 'string' || typeof decisao !== 'string' || (tipo !== 'aprovar' && tipo !== 'mudar')) {
       return { ok: false, motivo: 'Parâmetros de Veredito inválidos.' }
     }
-    return sessaoAtiva.orquestrador.responderVeredito(tarefaId, decisao)
+    return sessaoAtiva.orquestrador.responderVeredito(tarefaId, decisao, tipo)
   })
 
   limparERegistrar('revisao:verificar-commit', async (e, tarefaId: unknown) => {
