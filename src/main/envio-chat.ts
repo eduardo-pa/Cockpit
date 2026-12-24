@@ -11,6 +11,8 @@ export interface DestinoPty {
 
 export interface OpcoesFilaEnvioChat {
   obterDestino: () => DestinoPty | undefined
+  /** Motivo para não digitar agora; conferido antes de colar e antes do Enter. */
+  bloqueio?: () => string | undefined
   atrasoEnterMs?: number
   agendar?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   cancelarAgendamento?: (id: ReturnType<typeof setTimeout>) => void
@@ -47,6 +49,9 @@ export function criarFilaEnvioChat(opcoes: OpcoesFilaEnvioChat): FilaEnvioChat {
       return { ok: false, motivo: 'O Claude Code ainda está iniciando ou foi encerrado.' }
     }
 
+    const impedimento = opcoes.bloqueio?.()
+    if (impedimento) return { ok: false, motivo: impedimento }
+
     const versaoAntes = versaoInteracao
     // Impede que texto colado feche ou reabra sequências de bracketed paste.
     const seguro = texto.replaceAll('\x1b[200~', '').replaceAll('\x1b[201~', '')
@@ -77,6 +82,11 @@ export function criarFilaEnvioChat(opcoes: OpcoesFilaEnvioChat): FilaEnvioChat {
     const atual = opcoes.obterDestino()
     if (!atual || atual !== alvo || !atual.vivo()) {
       return { ok: false, colado: true, motivo: 'O Claude Code encerrou antes de concluir o envio.' }
+    }
+
+    const impedimentoEnter = opcoes.bloqueio?.()
+    if (impedimentoEnter) {
+      return { ok: false, colado: true, motivo: `${impedimentoEnter} O texto foi colado sem Enter: confira o terminal.` }
     }
 
     if (!alvo.escrever('\r')) {

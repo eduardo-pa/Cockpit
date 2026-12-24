@@ -5,6 +5,7 @@ export const MARCA_REDIGIDO = '[REDIGIDO]'
 const SUFIXOS_ENV_PERMITIDOS = new Set(['.env.example', '.env.sample', '.env.template', '.env.dist'])
 const NOMES_SENSIVEIS = new Set([
   '.env',
+  '.envrc',
   '.npmrc',
   '.netrc',
   '.pypirc',
@@ -15,6 +16,7 @@ const NOMES_SENSIVEIS = new Set([
   'credentials.json'
 ])
 const EXTENSOES_SENSIVEIS = [
+  '.env',
   '.pem',
   '.key',
   '.p12',
@@ -42,6 +44,7 @@ export function ehCaminhoSensivel(caminho: string): boolean {
 
   if (NOMES_SENSIVEIS.has(nome) || nome.startsWith('.env.') || nome.startsWith('secrets.')) return true
   if (/^id_(?:rsa|dsa|ed25519|ecdsa)/.test(nome)) return true
+  if (/^service[-_]?account.*\.json$/.test(nome)) return true
   if (/\/\.(?:aws\/credentials|docker\/config\.json)$/.test(`/${normalizado}`)) return true
 
   return EXTENSOES_SENSIVEIS.some((ext) => nome.endsWith(ext))
@@ -52,7 +55,10 @@ const PEM =
 
 const PADROES_SEGREDO: RegExp[] = [
   PEM,
-  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
+  /\bnpm_[A-Za-z0-9]{30,}/g,
+  /\bhf_[A-Za-z0-9]{30,}/g,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\bglpat-[A-Za-z0-9_-]{20,}/g,
@@ -71,7 +77,7 @@ const PADRAO_FLAG = /(--(?:password|passwd|pwd|token|secret|api-?key|senha)[ \t]
 // Chave sensível (com prefixo, aspas/negrito de Markdown, `\"` de JSON escapado) + separador.
 // O prefixo é limitado a 64 caracteres para evitar custo quadrático em linhas longas.
 const PADRAO_CHAVE =
-  /(?<!\w)[\w.-]{0,64}(?:api[_-]?key|access[_-]?key|secret(?:[_-]?key)?|token|passw(?:or)?d|passphrase|pwd|senha|private[_-]?key|credential)(?:\\?["'`]|\*\*|__)*\??\s*(:=|=>|[:=](?!=)|\|)(?:\*\*|`)*[ \t]*/gi
+  /(?<!\w)[\w.-]{0,64}(?:api[_-]?key|access[_-]?key|account[_-]?key|secret(?:[_-]?key)?|token|passw(?:or)?d|passphrase|pwd|senha|private[_-]?key|credential)(?:\\?["'`]|\*\*|__)*\??\s*(:=|=>|[:=](?!=)|\|)(?:\*\*|`)*[ \t]*/gi
 
 const TIPO = /^(?:string|number|boolean|bool|any|unknown|null|undefined|void|never|true|false|none|nil|str|int|bytes|object|secretstr)(?:\?|\[\])*$/i
 const RAIZES_CODIGO =

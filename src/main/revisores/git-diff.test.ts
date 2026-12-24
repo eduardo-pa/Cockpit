@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -224,6 +224,64 @@ describe('git-diff', () => {
       expect(diff.incompleto).toBe(true)
       expect(diff.texto).not.toContain('EXAMPLE_')
       expect(diff.texto).toContain('[REDIGIDO]')
+    })
+  })
+})
+
+describe('git em pasta não confiável', () => {
+  it('não executa o core.fsmonitor definido no .git/config', async () => {
+    await comTemp(async (dir) => {
+      initComAutor(dir)
+      writeFileSync(join(dir, 'a.txt'), 'a\n')
+      git(dir, ['add', '.'])
+      git(dir, ['commit', '-m', 'inicial'])
+      git(dir, ['config', 'core.fsmonitor', 'echo x > executou.txt;'])
+
+      await obterDiffProjeto(dir)
+
+      expect(existsSync(join(dir, 'executou.txt'))).toBe(false)
+    })
+  })
+})
+
+describe('git-diff em pasta não confiável', () => {
+  it('não executa hook da pasta ao calcular o diff', async () => {
+    await comTemp(async (dir) => {
+      initComAutor(dir)
+      writeFileSync(join(dir, 'a.txt'), 'a\n')
+      git(dir, ['add', '-A'])
+      git(dir, ['commit', '-m', 'i'])
+      const marca = join(dir, '.git', 'marca-hook').replaceAll('\\', '/')
+      writeFileSync(join(dir, '.git', 'hooks', 'post-index-change'), `#!/bin/sh\necho x > "${marca}"\n`, { mode: 0o755 })
+      // Só a data muda: o diff atualiza o índice, que é quando o hook rodaria.
+      utimesSync(join(dir, 'a.txt'), new Date(), new Date(Date.now() + 5000))
+      await obterDiffProjeto(dir)
+      expect(existsSync(marca)).toBe(false)
+    })
+  })
+
+  it.each(['clean', 'process'])('recusa o diff quando a configuração local define filtro %s', async (chave) => {
+    await comTemp(async (dir) => {
+      initComAutor(dir)
+      writeFileSync(join(dir, '.gitattributes'), '*.txt filter=x\n')
+      writeFileSync(join(dir, 'a.txt'), 'a\n')
+      const marca = join(dir, '.git', 'marca-filtro').replaceAll('\\', '/')
+      git(dir, ['config', `filter.x.${chave}`, `echo x > "${marca}"; cat`])
+      await expect(obterDiffProjeto(dir)).rejects.toThrow(new RegExp(`filter\\.x\\.${chave}`))
+      expect(existsSync(marca)).toBe(false)
+    })
+  })
+
+  it('recusa filtro definido na configuração de um submódulo', async () => {
+    await comTemp(async (dir) => {
+      const sub = join(dir, 'sub')
+      mkdirSync(sub)
+      initComAutor(sub)
+      git(sub, ['commit', '--allow-empty', '-m', 'i'])
+      git(sub, ['config', 'filter.x.clean', 'cat'])
+      initComAutor(dir)
+      git(dir, ['add', 'sub'])
+      await expect(obterDiffProjeto(dir)).rejects.toThrow(/filter\.x\.clean/)
     })
   })
 })

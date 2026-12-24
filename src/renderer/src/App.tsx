@@ -521,7 +521,7 @@ export function App(): React.JSX.Element {
               tarefa={tarefaAtiva}
               construtor={papelConhecido ? construtor : undefined}
               aoVerRevisoes={abrirRodada}
-              aoEnviarVeredito={(id, dec) => window.cockpit.revisao.enviarVeredito(id, dec)}
+              aoEnviarVeredito={(id, dec, tipo) => window.cockpit.revisao.enviarVeredito(id, dec, tipo)}
             />
           )}
 

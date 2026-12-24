@@ -101,6 +101,40 @@ function aplicarRegistro(itens: ItemChat[], r: Registro, estado: EstadoChat): vo
   }
 }
 
+/**
+ * Mantém os ids das ferramentas sem resultado. Enquanto houver alguma, o Claude Code pode
+ * estar com um pedido de permissão na tela, onde um Enter responderia pelo humano.
+ */
+export function atualizarFerramentasPendentes(pendentes: Set<string>, linhas: string[]): void {
+  for (const linha of linhas) {
+    let r: unknown
+    try {
+      r = JSON.parse(linha)
+    } catch {
+      continue
+    }
+    if (!ehObjeto(r) || r['isSidechain'] === true) continue
+    if (r['type'] === 'system' && r['subtype'] === 'turn_duration') {
+      pendentes.clear()
+      continue
+    }
+    const mensagem = r['message']
+    if (!ehObjeto(mensagem)) continue
+    const blocos = Array.isArray(mensagem['content']) ? mensagem['content'].filter(ehObjeto) : []
+    if (r['type'] === 'assistant') {
+      for (const b of blocos) {
+        const id = texto(b['id'])
+        if (b['type'] === 'tool_use' && id) pendentes.add(id)
+      }
+    } else if (r['type'] === 'user') {
+      const resultados = blocos.filter((b) => b['type'] === 'tool_result')
+      for (const b of resultados) pendentes.delete(texto(b['tool_use_id']) ?? '')
+      // Uma mensagem nova do humano encerra o que tenha ficado sem resultado.
+      if (resultados.length === 0 && r['isMeta'] !== true) pendentes.clear()
+    }
+  }
+}
+
 /** Aplica linhas novas do registro com compartilhamento estrutural (S03). */
 export function aplicarLinhas(anterior: EstadoChat, linhas: string[]): EstadoChat {
   const itens = [...anterior.itens]

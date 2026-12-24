@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, openSync, readSync, lstatSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { ehCaminhoSensivel, sanitizarDiff } from '../../domain/protecao-credenciais'
 import { cortarUtf8 } from '../../shared/texto'
@@ -16,7 +16,13 @@ const FLAGS_GIT_BASE = [
   '-c',
   'diff.noprefix=false',
   '-c',
-  'diff.mnemonicPrefix=false'
+  'diff.mnemonicPrefix=false',
+  // O `.git/config` da pasta aberta não pode escolher um programa para o Git executar.
+  '-c',
+  'core.fsmonitor=false',
+  // Nem os hooks dela: atualizar o índice durante o diff dispara `post-index-change`.
+  '-c',
+  'core.hooksPath=/dev/null'
 ]
 const FLAGS_DIFF = ['--ignore-submodules=none', '--full-index', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames']
 
@@ -169,6 +175,43 @@ async function obterEscopoGit(
   return { topo, prefixo, escopo }
 }
 
+/**
+ * `git diff` executa os filtros `clean`/`process`. Os da configuração do usuário (ex.: Git LFS)
+ * valem; os definidos dentro da pasta aberta, inclusive em submódulos, impedem o diff.
+ */
+async function recusarFiltrosLocais(gitExe: string, pasta: string, sinal?: AbortSignal): Promise<void> {
+  const config = await rodarGitLimitado(
+    gitExe,
+    pasta,
+    ['config', '--show-scope', '--name-only', '-z', '--get-regexp', '^filter\\..*\\.(clean|process)$'],
+    64 * 1024,
+    sinal
+  )
+  // Código 1: nenhuma chave encontrada.
+  if (config.excedeu || (config.codigo !== 0 && config.codigo !== 1)) {
+    throw new Error('Não foi possível conferir os filtros da configuração do Git.')
+  }
+  const campos = config.stdout.split('\0')
+  for (let i = 0; i + 1 < campos.length; i += 2) {
+    if (campos[i] === 'local' || campos[i] === 'worktree') {
+      throw new Error(
+        `A configuração Git desta pasta define um programa que o diff executaria (${campos[i + 1]}). ` +
+          'O Cockpit não calcula o diff. Confira o arquivo .git/config e remova o filtro, ou mova-o para a sua configuração global se confiar nele.'
+      )
+    }
+  }
+
+  const indice = await rodarGitLimitado(gitExe, pasta, ['ls-files', '--stage', '-z'], 32 * 1024 * 1024, sinal)
+  if (indice.codigo !== 0 || indice.excedeu) {
+    throw new Error('Não foi possível conferir os submódulos do repositório.')
+  }
+  for (const entrada of indice.stdout.split('\0')) {
+    if (!entrada.startsWith('160000 ')) continue
+    const submodulo = join(pasta, entrada.slice(entrada.indexOf('\t') + 1))
+    if (existsSync(join(submodulo, '.git'))) await recusarFiltrosLocais(gitExe, submodulo, sinal)
+  }
+}
+
 function extrairArquivosNumstat(numstat: string): { arquivos: string[]; binarios: string[] } {
   const arquivos: string[] = []
   const binarios: string[] = []
@@ -302,6 +345,7 @@ function formatarArquivoNovo(
 export async function obterDiffProjeto(pastaProjeto: string, sinal?: AbortSignal): Promise<DiffProjeto> {
   const gitExe = resolverGit(pastaProjeto)
   const { topo, prefixo, escopo } = await obterEscopoGit(gitExe, pastaProjeto, sinal)
+  await recusarFiltrosLocais(gitExe, topo, sinal)
 
   const registro = prefixo + 'docs/vereditos.md'
   // Apenas o registro local pode mudar no Veredito. O índice sempre entra na íntegra.

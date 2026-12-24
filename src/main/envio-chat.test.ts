@@ -80,3 +80,23 @@ describe('criarFilaEnvioChat (B08)', () => {
     expect(fake.escritas[0]).toBe('\x1b[200~oi\rfim\x1b[201~')
   })
 })
+
+describe('criarFilaEnvioChat com bloqueio', () => {
+  it('não digita nada enquanto houver impedimento', async () => {
+    const fake = criarDestinoFake()
+    const fila = criarFilaEnvioChat({ obterDestino: () => fake.destino, bloqueio: () => 'Há permissão pendente.' })
+    expect(await fila.enviar('oi')).toEqual({ ok: false, motivo: 'Há permissão pendente.' })
+    expect(fake.escritas).toEqual([])
+  })
+
+  it('retém o Enter se o impedimento surge depois da colagem', async () => {
+    const fake = criarDestinoFake()
+    let motivo: string | undefined
+    const fila = criarFilaEnvioChat({ obterDestino: () => fake.destino, bloqueio: () => motivo, atrasoEnterMs: 20 })
+    const envio = fila.enviar('oi')
+    await new Promise((r) => setTimeout(r, 5))
+    motivo = 'Há permissão pendente.'
+    expect(await envio).toMatchObject({ ok: false, colado: true })
+    expect(fake.escritas).toEqual(['\x1b[200~oi\x1b[201~'])
+  })
+})

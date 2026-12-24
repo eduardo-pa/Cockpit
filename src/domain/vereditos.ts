@@ -1,4 +1,12 @@
+import type { Tarefa, TipoVeredito, Veredito } from './rodadas'
+
+const ROTULO_TIPO: Record<TipoVeredito, string> = {
+  aprovar: 'Aprovou o código',
+  mudar: 'Exigiu mudanças'
+}
+
 export interface ContextoVeredito {
+  tipo?: TipoVeredito
   tarefa: string
   rodadas: number
   critica: boolean
@@ -31,10 +39,33 @@ export function formatarEntradaVeredito(ctx: ContextoVeredito): string {
     '',
     `- **Rodadas até o Impasse:** ${ctx.rodadas}`,
     `- **Registrado em:** ${ctx.criadoEm}`,
+    ...(ctx.tipo ? [`- **Tipo:** ${ROTULO_TIPO[ctx.tipo]}`] : []),
     '',
     ctx.decisao.trim()
   ]
   return linhas.join('\n')
+}
+
+/** Vereditos guardados pelo Cockpit, do mais antigo ao mais novo, para os Revisores (ADR 0009). */
+export function formatarVereditosAnteriores(tarefas: Tarefa[]): string | undefined {
+  const itens: { titulo: string; veredito: Veredito }[] = []
+  for (const t of tarefas) {
+    const porRodada = t.rodadas.flatMap((r) => (r.veredito ? [r.veredito] : []))
+    // Histórico antigo guarda o Veredito só na Tarefa.
+    const vereditos = porRodada.length === 0 && t.veredito ? [t.veredito] : porRodada
+    for (const veredito of vereditos) itens.push({ titulo: t.titulo, veredito })
+  }
+  if (itens.length === 0) return undefined
+  return itens
+    .sort((a, b) => a.veredito.emitidoEm.localeCompare(b.veredito.emitidoEm))
+    .map(({ titulo, veredito }) =>
+      [
+        `### ${veredito.emitidoEm.slice(0, 10)} — ${titulo}`,
+        ...(veredito.tipo ? [`Tipo: ${ROTULO_TIPO[veredito.tipo]}`] : []),
+        veredito.decisao.trim()
+      ].join('\n')
+    )
+    .join('\n\n')
 }
 
 /**

@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { atualizarFerramentasPendentes } from '../shared/chat'
 import { acompanharSessao, pastaDoRegistro, type TokenTrocaSessao } from './registro-sessao'
 
 export interface ChatSessao {
@@ -8,6 +9,10 @@ export interface ChatSessao {
   cancelarTrocaSessao(token: TokenTrocaSessao): void
   registrarTextoEnviado(texto: string): void
   sessaoAtual(): string
+  /** Há ferramenta sem resultado no registro: pode haver pedido de permissão no terminal. */
+  ferramentaPendente(): boolean
+  /** O processo anterior morreu: o que ficou sem resultado não volta. */
+  esquecerPendentes(): void
   encerrar(): void
 }
 
@@ -29,13 +34,19 @@ export function prepararChat(
     if (!web.isDestroyed()) web.send(canal, ...dados)
   }
 
+  const pendentes = new Set<string>()
+
   const acompanhamento = acompanharSessao(
     pastaDoRegistro(homedir(), pastaProjeto),
     sessionId,
     {
-      aoReiniciar: () => enviar('chat:reiniciar'),
+      aoReiniciar: () => {
+        pendentes.clear()
+        enviar('chat:reiniciar')
+      },
       aoReceberLinhas: (linhas) => {
         // S02: entrega ao chat primeiro; falha de consumo nunca interrompe nem perde o chat.
+        atualizarFerramentasPendentes(pendentes, linhas)
         enviar('chat:linhas', linhas)
         try {
           opcoes.aoReceberLinhas?.(linhas)
@@ -81,6 +92,8 @@ export function prepararChat(
     cancelarTrocaSessao: (token) => acompanhamento.cancelarTrocaSessao(token),
     registrarTextoEnviado: (texto) => acompanhamento.registrarTextoEnviado(texto),
     sessaoAtual: () => acompanhamento.sessaoAtual(),
+    ferramentaPendente: () => pendentes.size > 0,
+    esquecerPendentes: () => pendentes.clear(),
     encerrar
   }
 }

@@ -21,6 +21,8 @@ export interface OpcoesTerminal {
   confirmarTrocaSessao?: (token: TokenTrocaSessao) => void
   cancelarTrocaSessao?: (token: TokenTrocaSessao) => void
   aoTextoEnviado?: (texto: string) => void
+  /** Motivo para o chat não digitar no terminal agora. */
+  bloqueioEnvio?: () => string | undefined
   atrasoEnterMs?: number
   /**
    * Chamado a cada início e reinício (login de assinatura e ambiente limpo, ADR 0005).
@@ -72,6 +74,7 @@ export function prepararTerminalClaude(
 
   const fila = criarFilaEnvioChat({
     obterDestino: () => ptyAtual,
+    ...(opcoes.bloqueioEnvio ? { bloqueio: opcoes.bloqueioEnvio } : {}),
     ...(opcoes.atrasoEnterMs !== undefined ? { atrasoEnterMs: opcoes.atrasoEnterMs } : {})
   })
 

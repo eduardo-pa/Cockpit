@@ -180,7 +180,9 @@ export function montarPromptRevisao(entradaBruta: EntradaRevisao): string {
 
 function extrairJson(bruto: string): string {
   const aparado = bruto.trim()
-  const bloco = aparado.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
+  // Um objeto puro pode citar código cercado dentro das strings; a cerca só vale por fora.
+  if (aparado.startsWith('{')) return aparado
+  const bloco = aparado.match(/```(?:json)?\s*([\s\S]*)```/i)?.[1]
   if (bloco) return bloco.trim()
   return aparado
 }

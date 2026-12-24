@@ -157,6 +157,8 @@ export async function prepararAgente(
     exigirConfigClaudePadrao(env)
     // Sem a fonte `project`, o CLAUDE.md só é lido como diretório adicional.
     env['CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD'] = '1'
+    // `pedir_revisao` fica calado enquanto espera o Veredito; o padrão abortaria em 5 minutos.
+    env['CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT'] = '0'
   }
   const base: Record<AgenteCli, () => string[]> = {
     // `--add-dir` aceita vários valores; a flag seguinte encerra a lista.

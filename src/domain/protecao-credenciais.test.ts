@@ -258,3 +258,26 @@ describe('sanitizarDiff', () => {
     expect(res.texto).toContain('const ok = true')
   })
 })
+
+describe('formatos e arquivos que escapavam', () => {
+  // Montados em partes para o próprio teste não ser redigido no diff de revisão.
+  const corpo = 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
+  it.each([
+    'sk_' + 'live_' + corpo,
+    'np' + 'm_' + corpo,
+    'h' + 'f_' + corpo,
+    'AS' + 'IA' + 'ABCDEFGHIJKLMNOP',
+    'AccountName=x;Account' + 'Key=' + corpo
+  ])('redige o formato %#', (amostra) => {
+    expect(sanitizarTexto(`const x = "${amostra}"`).redigido).toBe(true)
+  })
+
+  it.each(['prod.env', '.envrc', 'config/service-account.json', 'service_account-prod.json'])('trata %s como sensível', (nome) => {
+    expect(ehCaminhoSensivel(nome)).toBe(true)
+  })
+
+  it('mantém o modelo de ambiente liberado', () => {
+    expect(ehCaminhoSensivel('prod.env.example')).toBe(false)
+    expect(ehCaminhoSensivel('.env.example')).toBe(false)
+  })
+})

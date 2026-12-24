@@ -2,7 +2,7 @@
 import type { ResumoConsumo } from '../../domain/consumo'
 import type { PropostaLocal } from '../../domain/construtor-local'
 import type { Papeis } from '../../domain/papeis'
-import type { Tarefa } from '../../domain/rodadas'
+import type { Tarefa, TipoVeredito } from '../../domain/rodadas'
 import type { ConteudoArquivoProjeto, EntradaPasta } from '../../main/arquivos-projeto'
 import type { ResultadoEnvioChat } from '../../main/envio-chat'
 import type { CandidatoSessao } from '../../main/registro-sessao'
@@ -53,7 +53,7 @@ declare global {
         historico(): Promise<Tarefa[]>
         aoChamar(cb: (evento: { tarefa: string; emAndamento: boolean }) => void): Cancelar
         aoAtualizar(cb: (tarefa: Tarefa) => void): Cancelar
-        enviarVeredito(tarefaId: string, decisao: string): Promise<{ ok: boolean; motivo?: string }>
+        enviarVeredito(tarefaId: string, decisao: string, tipo: TipoVeredito): Promise<{ ok: boolean; motivo?: string }>
         verificarCommit(tarefaId: string): Promise<string>
         manual(titulo: string, resumo: string): Promise<{ ok: boolean; texto?: string; motivo?: string }>
       }

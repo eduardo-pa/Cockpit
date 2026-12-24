@@ -29,7 +29,12 @@ export interface ExecucaoRevisor {
   estado: 'revisando' | 'concluida' | 'falhou'
 }
 
+/** Só `aprovar` libera o commit do código revisado; `mudar` devolve a Tarefa ao Construtor (ADR 0009). */
+export type TipoVeredito = 'aprovar' | 'mudar'
+
 export interface Veredito {
+  /** Ausente no histórico anterior ao ADR 0009. */
+  tipo?: TipoVeredito
   decisao: string
   emitidoEm: string
 }
@@ -48,6 +53,8 @@ export interface Rodada {
   falhas: FalhaRevisor[]
   /** Ausente no histórico anterior ao progresso em tempo real. */
   execucoes?: ExecucaoRevisor[]
+  /** Veredito que encerrou o Impasse desta Rodada. */
+  veredito?: Veredito
   criadaEm: string
 }
 
@@ -108,9 +115,14 @@ export interface PortasOrquestrador {
   obterDiff(): Promise<DiffCalculado>
   obterIdentificacao(): Promise<string>
   lerAgentsMd(): Promise<string | undefined>
-  lerVereditosMd(): Promise<string | undefined>
+  /** Diretrizes enviadas aos Revisores: Vereditos anteriores guardados pelo Cockpit (ADR 0009). */
+  lerVereditos(): Promise<string | undefined>
+  /** Conteúdo atual de `docs/vereditos.md`, só para conferir a gravação do próprio Veredito. */
+  lerRegistroVereditos(): Promise<string | undefined>
   /** Deve resolver apenas depois que o Veredito tiver sido persistido com sucesso. */
-  aguardarVeredito(tarefa: Tarefa): Promise<Veredito & { registroEsperado?: string; registroAnterior?: string }>
+  aguardarVeredito(
+    tarefa: Tarefa
+  ): Promise<Veredito & { tipo: TipoVeredito; registroEsperado?: string; registroAnterior?: string }>
   aoAtualizar?: (tarefa: Tarefa) => void | Promise<void>
   aoRegistrarParecer?: (tarefa: Tarefa, rodada: number, parecer: ParecerRevisor) => void | Promise<void>
   gerarId?: () => string
@@ -131,7 +143,8 @@ function clonarTarefa(t: Tarefa): Tarefa {
         ...(p.uso ? { uso: { ...p.uso } } : {})
       })),
       falhas: r.falhas.map((f) => ({ ...f })),
-      ...(r.execucoes ? { execucoes: r.execucoes.map((e) => ({ ...e })) } : {})
+      ...(r.execucoes ? { execucoes: r.execucoes.map((e) => ({ ...e })) } : {}),
+      ...(r.veredito ? { veredito: { ...r.veredito } } : {})
     })),
     ...(t.veredito ? { veredito: { ...t.veredito } } : {})
   }
@@ -447,6 +460,7 @@ export class OrquestradorRodadas {
 
       let agentsMd: string | undefined
       let vereditosMd: string | undefined
+      let registroNoInicio = ''
       try {
         agentsMd = proteger((await this.portas.lerAgentsMd()) ?? '')
       } catch (erro) {
@@ -454,7 +468,13 @@ export class OrquestradorRodadas {
         rodada.falhas.push({ revisor: 'cockpit', mensagem: `Falha ao ler AGENTS.md: ${codigoErro(erro)}` })
       }
       try {
-        vereditosMd = proteger((await this.portas.lerVereditosMd()) ?? '')
+        vereditosMd = proteger((await this.portas.lerVereditos()) ?? '')
+      } catch (erro) {
+        this.verificarAtivo()
+        rodada.falhas.push({ revisor: 'cockpit', mensagem: `Falha ao ler os Vereditos anteriores: ${codigoErro(erro)}` })
+      }
+      try {
+        registroNoInicio = (await this.portas.lerRegistroVereditos()) ?? ''
       } catch (erro) {
         this.verificarAtivo()
         rodada.falhas.push({ revisor: 'cockpit', mensagem: `Falha ao ler docs/vereditos.md: ${codigoErro(erro)}` })
@@ -631,13 +651,29 @@ export class OrquestradorRodadas {
       const { registroEsperado, registroAnterior, ...veredito } = resolucao
       this.verificarAtivo()
       tarefa.veredito = veredito
+      rodada.veredito = veredito
+      if (veredito.tipo !== 'aprovar') {
+        tarefa.estado = 'em_andamento'
+        tarefa.atualizadaEm = this.agora().toISOString()
+        await this.notificar(tarefa)
+        return {
+          tarefa: clonarTarefa(tarefa),
+          textoConstrutor: [
+            'Veredito do humano (diretriz incontestável): EXIGE MUDANÇAS. O código atual NÃO está aprovado.',
+            '',
+            veredito.decisao,
+            '',
+            'Faça as mudanças, rode os testes e chame `pedir_revisao` de novo. Não faça commit antes de um Acordo.'
+          ].join('\n')
+        }
+      }
       // Só a escrita local do próprio Veredito pode diferir da captura inicial.
       const depois = await this.portas.obterDiff()
       const mesmoCodigo = diff.identificacaoCodigo !== undefined
         ? depois.identificacaoCodigo === diff.identificacaoCodigo
         : depois.identificacao === diff.identificacao
-      const registroConfere = (registroAnterior === undefined || registroAnterior === vereditosMd) &&
-        (registroEsperado === undefined || await this.portas.lerVereditosMd() === registroEsperado)
+      const registroConfere = (registroAnterior === undefined || registroAnterior === registroNoInicio) &&
+        (registroEsperado === undefined || await this.portas.lerRegistroVereditos() === registroEsperado)
       this.verificarAtivo()
       if (!mesmoCodigo || depois.incompleto || !registroConfere) {
         const resposta = await this.invalidarRodada(tarefa, rodada)
@@ -652,7 +688,7 @@ export class OrquestradorRodadas {
       return {
         tarefa: clonarTarefa(tarefa),
         textoConstrutor: [
-          'Veredito do humano registrado em docs/vereditos.md (diretriz incontestável):',
+          'Veredito do humano registrado em docs/vereditos.md (diretriz incontestável): APROVA O CÓDIGO ATUAL.',
           '',
           veredito.decisao,
           '',

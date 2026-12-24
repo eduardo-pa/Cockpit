@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { ROTULO_PARTICIPANTE, type Papeis } from '../../domain/papeis'
-import type { Tarefa } from '../../domain/rodadas'
+import type { Tarefa, TipoVeredito } from '../../domain/rodadas'
 
 interface Props {
   tarefa: Tarefa
   /** Ausente enquanto os Papéis do projeto não são conhecidos. */
   construtor?: Papeis['construtor']
   aoVerRevisoes: () => void
-  aoEnviarVeredito: (tarefaId: string, decisao: string) => Promise<{ ok: boolean; motivo?: string }>
+  aoEnviarVeredito: (tarefaId: string, decisao: string, tipo: TipoVeredito) => Promise<{ ok: boolean; motivo?: string }>
 }
 
 const ROTULO_REVISOR = ROTULO_PARTICIPANTE
@@ -51,12 +51,12 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
 
   if (tarefa.estado !== 'impasse') return <></>
 
-  const enviar = async (): Promise<void> => {
+  const enviar = async (tipo: TipoVeredito): Promise<void> => {
     if (!decisao.trim() || enviando) return
     setEnviando(true)
     setAviso(undefined)
     try {
-      const res = await aoEnviarVeredito(tarefa.id, decisao.trim())
+      const res = await aoEnviarVeredito(tarefa.id, decisao.trim(), tipo)
       if (!res.ok) {
         setAviso(res.motivo ?? 'Não foi possível registrar o Veredito.')
         return
@@ -111,8 +111,11 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
           placeholder="Escreva seu Veredito (diretriz incontestável que será gravada em docs/vereditos.md)…"
           rows={2}
         />
-        <button onClick={() => void enviar()} disabled={!decisao.trim() || enviando}>
-          Emitir Veredito
+        <button onClick={() => void enviar('aprovar')} disabled={!decisao.trim() || enviando}>
+          Aprovar o código atual
+        </button>
+        <button className="secundario" onClick={() => void enviar('mudar')} disabled={!decisao.trim() || enviando}>
+          Exigir mudanças
         </button>
       </div>
     </section>
