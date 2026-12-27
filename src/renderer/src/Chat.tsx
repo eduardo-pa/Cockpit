@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { ItemChat } from '../../shared/chat'
@@ -54,7 +54,8 @@ function CartaoFerramenta({ item }: { item: Ferramenta }): React.JSX.Element {
   )
 }
 
-function Item({ item }: { item: ItemChat }): React.JSX.Element {
+// Os itens antigos mantêm a identidade: sem `memo`, cada linha nova refaria o Markdown da conversa inteira.
+const Item = memo(function Item({ item }: { item: ItemChat }): React.JSX.Element {
   switch (item.tipo) {
     case 'humano':
       return <div className="msg humano">{item.texto}</div>
@@ -74,7 +75,7 @@ function Item({ item }: { item: ItemChat }): React.JSX.Element {
     case 'fim-resposta':
       return <div className="fim-resposta">{item.duracaoMs ? `concluído em ${segundos(item.duracaoMs)}` : 'concluído'}</div>
   }
-}
+})
 
 export function Chat({ itens, vazio }: { itens: ItemChat[]; vazio?: React.ReactNode }): React.JSX.Element {
   const rolagem = useRef<HTMLDivElement>(null)

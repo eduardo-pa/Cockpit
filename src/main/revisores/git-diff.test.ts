@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ehRepositorioGit, inicializarGit, obterDiffProjeto, obterIdentificacaoProjeto, obterInfoProjeto } from './git-diff'
+import { copiarArquivosRevisaveis, ehRepositorioGit, inicializarGit, obterDiffProjeto, obterIdentificacaoProjeto, obterInfoProjeto } from './git-diff'
 
 function comTemp(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'cockpit-git-'))
@@ -68,6 +68,16 @@ describe('git-diff', () => {
       expect(diff.texto).toContain('+export const a = 2')
       expect(diff.texto).toContain('Arquivos novos não rastreados')
       expect(diff.texto).toContain('+export const b = 3')
+    })
+  })
+
+  it('informa quando nada foi preparado para o commit', async () => {
+    await comTemp(async (dir) => {
+      await inicializarGit(dir)
+      writeFileSync(join(dir, 'novo.ts'), 'x\n')
+      expect((await obterDiffProjeto(dir)).indiceVazio).toBe(true)
+      git(dir, ['add', 'novo.ts'])
+      expect((await obterDiffProjeto(dir)).indiceVazio).toBe(false)
     })
   })
 
@@ -282,6 +292,125 @@ describe('git-diff em pasta não confiável', () => {
       initComAutor(dir)
       git(dir, ['add', 'sub'])
       await expect(obterDiffProjeto(dir)).rejects.toThrow(/filter\.x\.clean/)
+    })
+  })
+})
+
+describe('partial clone em pasta não confiável', () => {
+  it('não busca o objeto que falta, então não executa o programa do remoto', async () => {
+    await comTemp(async (dir) => {
+      initComAutor(dir)
+      writeFileSync(join(dir, 'a.txt'), 'original\n')
+      git(dir, ['add', 'a.txt'])
+      git(dir, ['commit', '-m', 'inicial'])
+      const hash = execFileSync('git', ['rev-parse', 'HEAD:a.txt'], { cwd: dir, windowsHide: true }).toString().trim()
+      rmSync(join(dir, '.git', 'objects', hash.slice(0, 2), hash.slice(2)), { force: true })
+      writeFileSync(join(dir, 'a.txt'), 'mudado\n')
+      const marca = join(dir, 'executou.txt').replaceAll('\\', '/')
+      git(dir, ['config', 'core.repositoryformatversion', '1'])
+      git(dir, ['config', 'extensions.partialclone', 'origin'])
+      git(dir, ['config', 'remote.origin.promisor', 'true'])
+      git(dir, ['config', 'remote.origin.url', `ext::sh -c echo% x>${marca}`])
+      git(dir, ['config', 'protocol.ext.allow', 'always'])
+
+      await obterDiffProjeto(dir).catch(() => undefined)
+      expect(existsSync(marca)).toBe(false)
+    })
+  })
+})
+
+describe('cópia para Revisores externos', () => {
+  it('leva só o que o Git não ignora, sem sensíveis nem configuração de agentes', async () => {
+    await comTemp(async (dir) => {
+      const origem = join(dir, 'origem')
+      const destino = join(dir, 'copia')
+      mkdirSync(join(origem, '.claude'), { recursive: true })
+      git(origem, ['init'])
+      writeFileSync(join(origem, '.gitignore'), 'local.txt\n')
+      for (const nome of ['a.ts', 'local.txt', '.env', '.mcp.json', '.claude/settings.json']) {
+        writeFileSync(join(origem, nome), 'x\n')
+      }
+      await copiarArquivosRevisaveis(origem, destino)
+      expect(existsSync(join(destino, 'a.ts'))).toBe(true)
+      for (const nome of ['local.txt', '.env', '.mcp.json', '.claude']) expect(existsSync(join(destino, nome))).toBe(false)
+    })
+  })
+
+  it('redige credenciais e omite configurações sensíveis identificadas pela pasta', async () => {
+    await comTemp(async (dir) => {
+      const origem = join(dir, 'origem')
+      const destino = join(dir, 'copia')
+      const valor = 'valor-falso-' + 'abc123XYZ789'
+      mkdirSync(origem)
+      git(origem, ['init'])
+      for (const pasta of ['.docker', '.kube', '.aws']) mkdirSync(join(origem, pasta))
+      for (const nome of ['.docker/config.json', '.kube/config', '.aws/config']) writeFileSync(join(origem, nome), 'x\n')
+      writeFileSync(join(origem, 'cfg.ts'), `export const cfg = { apiKey: "${valor}", porta: 80 }\n`)
+      writeFileSync(join(origem, 'utf16.txt'), `apiKey = "${valor}"\n`, 'utf16le')
+      const binario = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff, 0xfe, 0x0d, 0x0a])
+      writeFileSync(join(origem, 'logo.png'), binario)
+
+      await copiarArquivosRevisaveis(origem, destino)
+
+      expect(readFileSync(join(destino, 'cfg.ts'), 'utf8')).toBe('export const cfg = { apiKey: "[REDIGIDO]", porta: 80 }\n')
+      expect(readFileSync(join(destino, 'utf16.txt')).toString('latin1').replaceAll('\0', '')).not.toContain(valor)
+      expect(readFileSync(join(destino, 'logo.png'))).toEqual(binario)
+      for (const nome of ['.docker/config.json', '.kube/config', '.aws/config']) {
+        expect(existsSync(join(destino, nome))).toBe(false)
+      }
+    })
+  })
+
+  it('deixa de fora arquivo com linha gigante, que travaria a redação', async () => {
+    await comTemp(async (dir) => {
+      const origem = join(dir, 'origem')
+      const destino = join(dir, 'copia')
+      mkdirSync(origem)
+      git(origem, ['init'])
+      writeFileSync(join(origem, 'gerado.js'), 'x'.repeat(40_000))
+      writeFileSync(join(origem, 'normal.ts'), 'const x = 1\n'.repeat(4_000))
+      await copiarArquivosRevisaveis(origem, destino)
+      expect(existsSync(join(destino, 'gerado.js'))).toBe(false)
+      expect(existsSync(join(destino, 'normal.ts'))).toBe(true)
+    })
+  })
+
+  it('não leva arquivos que o CLI do Revisor carregaria como instrução', async () => {
+    await comTemp(async (dir) => {
+      const origem = join(dir, 'origem')
+      const destino = join(dir, 'copia')
+      mkdirSync(join(origem, 'pacote'), { recursive: true })
+      git(origem, ['init'])
+      const instrucoes = ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', 'GEMINI.md', 'pacote/AGENTS.md']
+      for (const nome of [...instrucoes, 'README.md']) writeFileSync(join(origem, nome), 'x\n')
+      await copiarArquivosRevisaveis(origem, destino)
+      expect(existsSync(join(destino, 'README.md'))).toBe(true)
+      for (const nome of instrucoes) expect(existsSync(join(destino, nome)), nome).toBe(false)
+    })
+  })
+
+  it('não segue junção para uma pasta irmã com o mesmo prefixo', async () => {
+    await comTemp(async (dir) => {
+      const origem = join(dir, 'app')
+      const irma = join(dir, 'app-segredos')
+      const destino = join(dir, 'copia')
+      mkdirSync(origem)
+      mkdirSync(irma)
+      git(origem, ['init'])
+      writeFileSync(join(irma, 'nota.txt'), 'fora\n')
+      symlinkSync(irma, join(origem, 'atalho'), 'junction')
+      await copiarArquivosRevisaveis(origem, destino)
+      expect(existsSync(join(destino, 'atalho', 'nota.txt'))).toBe(false)
+    })
+  })
+
+  it('arquivo novo omitido do Parecer ainda muda a identificação', async () => {
+    await comTemp(async (dir) => {
+      await inicializarGit(dir)
+      writeFileSync(join(dir, '.env'), 'A=1\n')
+      const antes = (await obterDiffProjeto(dir)).identificacao
+      writeFileSync(join(dir, '.env'), 'A=2\n')
+      expect((await obterDiffProjeto(dir)).identificacao).not.toBe(antes)
     })
   })
 })

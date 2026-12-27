@@ -1,5 +1,5 @@
 import { sanitizarTexto } from '../domain/protecao-credenciais'
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -163,9 +163,11 @@ async function iniciarSessao(
   const geracao = ++geracaoSessao
   encerrarSessao()
 
+  const tarefaSalva = repo.listarTarefas(pastaProjeto)[0]
   const orquestrador = criarOrquestradorSessao({
     pastaProjeto,
     papeis,
+    ...(tarefaSalva ? { tarefaInicial: tarefaSalva } : {}),
     lerVereditos: () => formatarVereditosAnteriores(repo.listarTarefas(pastaProjeto)),
     aoAtualizar: (tarefa) => {
       if (geracao !== geracaoSessao) return
@@ -179,14 +181,14 @@ async function iniciarSessao(
   })
 
   // Caminho único para o MCP (Claude) e para a revisão manual (qualquer Construtor).
-  const pedirRevisao = async (entrada: EntradaPedirRevisao): Promise<string> => {
+  const pedirRevisao = async (entrada: EntradaPedirRevisao, exigirIndice = false): Promise<string> => {
     if (geracao !== geracaoSessao) {
       return 'Sessão anterior encerrada durante troca de projeto.'
     }
     const tarefa = sanitizarTexto(entrada.tarefa).texto
     if (!web.isDestroyed()) web.send('revisao:chamada', { tarefa, emAndamento: true })
     try {
-      return await orquestrador.pedirRevisao(entrada)
+      return await orquestrador.pedirRevisao(entrada, exigirIndice)
     } finally {
       if (geracao === geracaoSessao && !web.isDestroyed()) web.send('revisao:chamada', { tarefa, emAndamento: false })
     }
@@ -198,7 +200,7 @@ async function iniciarSessao(
     ? await iniciarServidorMcpLocal({
         descricaoPedirRevisao:
           'Submete a mudança atual do repositório (diff calculado pelo Cockpit: índice, alterações locais e arquivos novos) para uma Rodada de revisão independente. Em Impasse, aguarda o Veredito do humano.',
-        aoPedirRevisao: pedirRevisao,
+        aoPedirRevisao: (entrada) => pedirRevisao(entrada, true),
         aoVerificarCommit: async () => {
           if (geracao !== geracaoSessao) {
             return 'Sessão anterior encerrada durante troca de projeto.'
@@ -232,7 +234,7 @@ async function iniciarSessao(
     } else if (servidorMcp) {
       // Id próprio da sessão, para o chat saber qual registro acompanhar (ADR 0004).
       const sessionId = randomUUID()
-      const promptConstrutor = construirPromptConstrutor({ pastaProjeto, modoProvaPonte: false })
+      const promptConstrutor = construirPromptConstrutor({ pastaProjeto })
       chatSessao = prepararChat(web, pastaProjeto, sessionId, {
         validar,
         aoReceberLinhas: (linhas) => {
@@ -352,7 +354,20 @@ function registrarHandlersIpc(
     }
     // Uma Rodada pode ter começado com o diálogo aberto.
     if (sessaoAtiva?.orquestrador.ocupado()) return recusaOcupado
-    const trocou = await iniciarSessao(janela, validada.caminho, validar)
+    if (trocandoPapeis) return { ok: false, motivo: 'Há uma troca de sessão em andamento.' }
+    trocandoPapeis = true
+    const anterior = sessaoAtiva
+    let trocou: boolean
+    try {
+      trocou = await iniciarSessao(janela, validada.caminho, validar)
+    } catch (erro) {
+      // Sem isto a janela ficaria sem sessão.
+      if (anterior) await iniciarSessao(janela, anterior.pastaProjeto, validar, anterior.papeis).catch(() => false)
+      if (!web.isDestroyed()) web.reload()
+      return { ok: false, motivo: sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto }
+    } finally {
+      trocandoPapeis = false
+    }
     if (!trocou) return { ok: false, cancelado: true }
     if (!web.isDestroyed()) web.reload()
     return { ok: true, pasta: validada.caminho }
@@ -404,6 +419,19 @@ function registrarHandlersIpc(
     }
     return sessaoAtiva.orquestrador.responderVeredito(tarefaId, decisao, tipo)
   })
+
+  const acoesDaTarefa = {
+    'revisao:encerrar': 'encerrarTarefa',
+    'revisao:marcar-critica': 'marcarCritica',
+    'revisao:aceitar-incompleto': 'aceitarDiffIncompleto'
+  } as const
+  for (const [canal, acao] of Object.entries(acoesDaTarefa)) {
+    limparERegistrar(canal, async (e, tarefaId: unknown) => {
+      if (!validar(e) || !sessaoAtiva) return { ok: false, motivo: 'Sessão indisponível ou não autorizada.' }
+      if (typeof tarefaId !== 'string' || !tarefaId) return { ok: false, motivo: 'Tarefa inválida.' }
+      return sessaoAtiva.orquestrador[acao](tarefaId)
+    })
+  }
 
   limparERegistrar('revisao:verificar-commit', async (e, tarefaId: unknown) => {
     if (!validar(e) || !sessaoAtiva) throw new Error('Sessão indisponível ou não autorizada.')
@@ -506,7 +534,9 @@ async function criarJanela(): Promise<void> {
 
   // Bloqueia webviews e permissões não solicitadas (B10).
   web.on('will-attach-webview', (e) => e.preventDefault())
-  web.session.setPermissionRequestHandler((_wc, _perm, callback) => callback(false))
+  // Só a área de transferência da própria janela (botão direito do terminal).
+  web.session.setPermissionRequestHandler((wc, permissao, callback) =>
+    callback(wc === web && (permissao === 'clipboard-read' || permissao === 'clipboard-sanitized-write')))
 
   // Links do chat abrem no navegador do sistema, nunca dentro do Cockpit.
   const abrirFora = (url: string): void => {
@@ -535,7 +565,24 @@ async function criarJanela(): Promise<void> {
   }
 }
 
+// O código em teste não grava no histórico real nem disputa a instância única com o app instalado.
+if (!app.isPackaged) app.setPath('userData', join(app.getPath('appData'), 'cockpit-dev'))
+
+// Duas janelas disputariam o mesmo banco e sobrescreveriam as Tarefas uma da outra.
+const instanciaUnica = app.requestSingleInstanceLock()
+app.on('second-instance', () => {
+  const [janela] = BrowserWindow.getAllWindows()
+  if (janela?.isMinimized()) janela.restore()
+  janela?.focus()
+})
+
 app.whenReady().then(() => {
+  if (!instanciaUnica) {
+    app.quit()
+    return
+  }
+  // O menu padrão fecha (Ctrl+W) e recarrega (Ctrl+R) a janela por acidente. Em desenvolvimento ele fica.
+  if (app.isPackaged) Menu.setApplicationMenu(null)
   void criarJanela().catch((erro) => {
     dialog.showErrorBox('Cockpit', `Falha ao iniciar o Cockpit:\n${erro instanceof Error ? erro.message : String(erro)}`)
     encerrarTudo()

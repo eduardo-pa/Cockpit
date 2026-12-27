@@ -4,9 +4,7 @@ import {
   inicioDiaHoje,
   inicioJanelaSeteDias,
   montarResumoConsumo,
-  resumirConsumo,
-  type LinhaAgregadaConsumo,
-  type RegistroConsumo
+  type LinhaAgregadaConsumo
 } from './consumo'
 
 describe('montarResumoConsumo', () => {
@@ -42,12 +40,6 @@ describe('montarResumoConsumo', () => {
     const resumo = montarResumoConsumo([{ ...linha, agente: 'local' }], agora, { projeto: 'A', linhas: [] })
     expect(resumo.porAgente.at(-1)).toMatchObject({ agente: 'local', semana: { total: 9 } })
     expect(resumo.porAgenteProjeto?.some((a) => a.agente === 'local')).toBe(false)
-    const registro: RegistroConsumo = {
-      id: '1', agente: 'local', projeto: 'B', tokensEntrada: 4, tokensSaida: 5, tokensTotal: 9,
-      estimativa: false, criadoEm: agora.toISOString()
-    }
-    expect(resumirConsumo([registro], agora).porAgente.at(-1)).toMatchObject({ agente: 'local', hoje: { total: 9 } })
-    expect(resumirConsumo([registro], new Date(2027, 0, 3)).porAgente).toHaveLength(3)
   })
 })
 
@@ -56,21 +48,6 @@ describe('períodos locais', () => {
     const agora = new Date(2027, 0, 3, 23, 59)
     expect(inicioDiaHoje(agora)).toEqual(new Date(2027, 0, 3))
     expect(inicioJanelaSeteDias(agora)).toEqual(new Date(2026, 11, 28))
-  })
-
-  it('ignora registros futuros', () => {
-    const agora = new Date(2026, 11, 22, 15)
-    const futuro: RegistroConsumo = {
-      id: 'f',
-      agente: 'agy',
-      projeto: 'p',
-      tokensEntrada: 1,
-      tokensSaida: 1,
-      tokensTotal: 2,
-      estimativa: false,
-      criadoEm: new Date(2026, 11, 22, 16).toISOString()
-    }
-    expect(resumirConsumo([futuro], agora).porAgente[1]?.semana.chamadas).toBe(0)
   })
 })
 
@@ -103,54 +80,5 @@ describe('extrairConsumoClaude', () => {
         criadoEm: '2026-12-22T10:00:01.000Z'
       }
     ])
-  })
-})
-
-describe('resumirConsumo', () => {
-  it('agrega hoje e últimos 7 dias por Agente ignorando registros antigos', () => {
-    const agora = new Date(2026, 11, 22, 15, 0, 0)
-    const registros: RegistroConsumo[] = [
-      {
-        id: '1',
-        agente: 'agy',
-        projeto: 'p',
-        tokensEntrada: 100,
-        tokensSaida: 20,
-        tokensTotal: 120,
-        estimativa: false,
-        criadoEm: new Date(2026, 11, 22, 9, 0, 0).toISOString()
-      },
-      {
-        id: '2',
-        agente: 'agy',
-        projeto: 'p',
-        tokensEntrada: 200,
-        tokensSaida: 50,
-        tokensTotal: 250,
-        estimativa: false,
-        criadoEm: new Date(2026, 11, 19, 9, 0, 0).toISOString()
-      },
-      {
-        id: '3',
-        agente: 'codex',
-        projeto: 'p',
-        tokensEntrada: 500,
-        tokensSaida: 100,
-        tokensTotal: 600,
-        estimativa: false,
-        criadoEm: new Date(2026, 11, 1, 9, 0, 0).toISOString()
-      }
-    ]
-
-    const resumo = resumirConsumo(registros, agora)
-    const agy = resumo.porAgente.find((a) => a.agente === 'agy')!
-    const codex = resumo.porAgente.find((a) => a.agente === 'codex')!
-    const claude = resumo.porAgente.find((a) => a.agente === 'claude')!
-
-    expect(agy.estimativa).toBe(false)
-    expect(agy.hoje).toEqual({ entrada: 100, saida: 20, total: 120, chamadas: 1 })
-    expect(agy.semana).toEqual({ entrada: 300, saida: 70, total: 370, chamadas: 2 })
-    expect(codex.semana.total).toBe(0)
-    expect(claude.estimativa).toBe(true)
   })
 })

@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgenteCli } from '../domain/revisor'
-import { ambienteLimpo, modeloAgy, prepararAgente } from './assinaturas'
+import { ambienteLimpo, ambienteRevisor, modeloAgy, prepararAgente } from './assinaturas'
 
 const resolver = (): { arquivo: string; args: string[] } => ({ arquivo: 'C:\\Tools\\cli.exe', args: [] })
 
@@ -23,6 +23,18 @@ function preparar(agente: AgenteCli,stdout: string, stderr = '', codigo = 0) {
     executar: async () => ({ codigo, stdout, stderr })
   })
 }
+
+describe('ambienteRevisor', () => {
+  it('não entrega credenciais de outros serviços, mas mantém o que o CLI usa', () => {
+    const credenciais = [
+      'STRIPE_SECRET_KEY', 'OPENROUTER_API_KEY', 'HF_TOKEN', 'PGPASSWORD', 'GITLAB_TOKEN', 'DB_PASSWD', 'DATABASE_URL',
+      'APP_ENCRYPTION_KEY', 'JWT_SECRET', 'minha_senha', 'GOOGLE_CREDENTIALS', 'NODE_OPTIONS', 'AWS_PROFILE'
+    ]
+    const uteis = ['Path', 'USERPROFILE', 'APPDATA', 'HTTPS_PROXY', 'CODEX_HOME', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'KEYBOARD']
+    const env = ambienteRevisor(Object.fromEntries([...credenciais, ...uteis].map((nome) => [nome, 'x'])))
+    expect(Object.keys(env).sort()).toEqual([...uteis, 'NoDefaultCurrentDirectoryInExePath'].sort())
+  })
+})
 
 describe('ambienteLimpo', () => {
   it('remove credenciais e provedores sem diferenciar maiúsculas, preservando o resto', () => {

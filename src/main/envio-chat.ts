@@ -53,8 +53,12 @@ export function criarFilaEnvioChat(opcoes: OpcoesFilaEnvioChat): FilaEnvioChat {
     if (impedimento) return { ok: false, motivo: impedimento }
 
     const versaoAntes = versaoInteracao
-    // Impede que texto colado feche ou reabra sequências de bracketed paste.
-    const seguro = texto.replaceAll('\x1b[200~', '').replaceAll('\x1b[201~', '')
+    // Sem caracteres de controle (ESC, CSI de 8 bits…) o texto não fecha a colagem. Trocar só os
+    // marcadores não bastava: remover um de dentro de outro remontava o de fora.
+    const seguro = texto
+      .replaceAll('\x1b[200~', '')
+      .replaceAll('\x1b[201~', '')
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
     const colou = alvo.escrever(`\x1b[200~${seguro}\x1b[201~`)
     if (!colou) {
       return { ok: false, motivo: 'O terminal do Claude Code não está mais disponível.' }

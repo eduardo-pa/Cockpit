@@ -169,39 +169,3 @@ export function inicioJanelaSeteDias(agora = new Date()): Date {
 export function inicioDiaHoje(agora = new Date()): Date {
   return new Date(agora.getFullYear(), agora.getMonth(), agora.getDate())
 }
-
-/**
- * Agrega consumo de tokens por Agente para hoje (dia local atual) e semana
- * (últimos 7 dias). O Claude é sempre marcado como estimativa.
- */
-export function resumirConsumo(registros: RegistroConsumo[], agora = new Date()): ResumoConsumo {
-  const inicioHoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate()).getTime()
-  const inicioSemana = inicioJanelaSeteDias(agora).getTime()
-
-  const mapa = iniciarTotais()
-
-  for (const r of registros) {
-    const ms = Date.parse(r.criadoEm)
-    if (Number.isNaN(ms) || ms < inicioSemana || ms > agora.getTime()) continue
-    const alvo = mapa.get(r.agente)
-    if (!alvo) continue
-    if (r.estimativa) alvo.estimativa = true
-
-    alvo.semana.entrada += r.tokensEntrada
-    alvo.semana.saida += r.tokensSaida
-    alvo.semana.total += r.tokensTotal
-    alvo.semana.chamadas += 1
-
-    if (ms >= inicioHoje) {
-      alvo.hoje.entrada += r.tokensEntrada
-      alvo.hoje.saida += r.tokensSaida
-      alvo.hoje.total += r.tokensTotal
-      alvo.hoje.chamadas += 1
-    }
-  }
-
-  return {
-    porAgente: totaisVisiveis(mapa),
-    atualizadoEm: agora.toISOString()
-  }
-}

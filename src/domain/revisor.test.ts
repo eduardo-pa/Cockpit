@@ -220,3 +220,16 @@ describe('cercas de código dentro do parecer', () => {
     expect(parsearParecerRevisor('codex', texto).bloqueantes[0]!.detalhe).toContain(cerca)
   })
 })
+
+describe('parecer contraditório', () => {
+  const parecer = (semBloqueantes: boolean, bloqueantes: unknown[]): string =>
+    JSON.stringify({ semBloqueantes, resumo: 'r', bloqueantes, sugestoes: [] })
+
+  it.each(['codex', 'agy', 'claude'] as const)('recusa de %s Bloqueantes anunciados e não listados', (revisor) => {
+    expect(() => parsearParecerRevisor(revisor, parecer(false, []))).toThrow(/não lista nenhum/)
+  })
+
+  it('mantém o Bloqueante listado mesmo que o Revisor diga que não há', () => {
+    expect(parsearParecerRevisor('codex', parecer(true, [{ titulo: 't', detalhe: 'd' }])).semBloqueantes).toBe(false)
+  })
+})

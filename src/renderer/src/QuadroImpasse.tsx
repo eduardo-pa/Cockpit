@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ROTULO_PARTICIPANTE, type Papeis } from '../../domain/papeis'
 import type { Tarefa, TipoVeredito } from '../../domain/rodadas'
+import { AcoesTarefa } from './AcoesTarefa'
 
 interface Props {
   tarefa: Tarefa
@@ -16,10 +17,12 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
   const [decisao, setDecisao] = useState('')
   const [enviando, setEnviando] = useState(false)
   const [aviso, setAviso] = useState<string | undefined>()
+  const [confirmando, setConfirmando] = useState(false)
 
   useEffect(() => {
     setDecisao('')
     setAviso(undefined)
+    setConfirmando(false)
   }, [tarefa.id])
 
   const destino = construtor === 'local' ? 'no campo Tarefa'
@@ -45,6 +48,7 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
             .join(' · ') || 'A revisão não pôde ser concluída.'}{' '}
           Oriente o Construtor {destino} após conferir os detalhes (nenhum Acordo foi declarado automaticamente).
         </p>
+        <AcoesTarefa key={`${tarefa.id}:${tarefa.rodadas.length}`} tarefa={tarefa} />
       </div>
     )
   }
@@ -53,6 +57,7 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
 
   const enviar = async (tipo: TipoVeredito): Promise<void> => {
     if (!decisao.trim() || enviando) return
+    setConfirmando(false)
     setEnviando(true)
     setAviso(undefined)
     try {
@@ -107,17 +112,26 @@ export function QuadroImpasse({ tarefa, construtor, aoVerRevisoes, aoEnviarVered
       <div className="veredito-form">
         <textarea
           value={decisao}
-          onChange={(e) => setDecisao(e.target.value)}
+          aria-label="Veredito"
+          onChange={(e) => {
+            setDecisao(e.target.value)
+            setConfirmando(false)
+          }}
           placeholder="Escreva seu Veredito (diretriz incontestável que será gravada em docs/vereditos.md)…"
           rows={2}
         />
-        <button onClick={() => void enviar('aprovar')} disabled={!decisao.trim() || enviando}>
-          Aprovar o código atual
+        <button
+          className="secundario"
+          onClick={() => (confirmando ? void enviar('aprovar') : setConfirmando(true))}
+          disabled={!decisao.trim() || enviando}
+        >
+          {confirmando ? 'Confirmar: aprovar com os Bloqueantes' : 'Aprovar o código atual'}
         </button>
         <button className="secundario" onClick={() => void enviar('mudar')} disabled={!decisao.trim() || enviando}>
           Exigir mudanças
         </button>
       </div>
+      <AcoesTarefa key={tarefa.id} tarefa={tarefa} />
     </section>
   )
 }

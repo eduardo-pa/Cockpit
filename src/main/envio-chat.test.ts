@@ -100,3 +100,12 @@ describe('criarFilaEnvioChat com bloqueio', () => {
     expect(fake.escritas).toEqual(['\x1b[200~oi\x1b[201~'])
   })
 })
+
+describe('colagem com marcador escondido dentro de outro', () => {
+  it('não deixa o texto fechar a colagem', async () => {
+    const fake = criarDestinoFake()
+    const fila = criarFilaEnvioChat({ obterDestino: () => fake.destino })
+    await fila.enviar('a\x1b[20\x1b[201~1~\x9b201~b')
+    expect(fake.escritas[0]!.slice(6, -6)).not.toMatch(/[\x1b\x9b]/)
+  })
+})

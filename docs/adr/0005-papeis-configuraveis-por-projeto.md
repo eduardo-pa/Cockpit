@@ -1,6 +1,6 @@
 # Papéis configuráveis por projeto (substitui a restrição do ADR 0001)
 
-Status: proposto. Substitui apenas a consequência "o Claude fica fixo no papel de Construtor" do ADR 0001; o restante do 0001 e todo o ADR 0002 seguem valendo.
+Status: aceito. Substitui apenas a consequência "o Claude fica fixo no papel de Construtor" do ADR 0001; o restante do 0001 e todo o ADR 0002 seguem valendo.
 
 Cada projeto escolhe qual Agente (Claude Code, GPT via Codex, Gemini via agy) assume cada função: Construtor interativo, Revisor principal e Revisor secundário (Tarefa crítica e Impasse). São as 6 permutações dos três Agentes, mais a opção "sempre chamar ambos os Revisores" (toda Tarefa passa a ser crítica). A escolha fica no SQLite local, por projeto, e trocar de papéis reinicia a sessão do projeto, com aviso explícito, sem trocar enquanto houver Rodada ou Impasse em andamento.
 

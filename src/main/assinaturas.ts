@@ -33,6 +33,14 @@ export function ambienteLimpo(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   return { ...limpo, NoDefaultCurrentDirectoryInExePath: '1' }
 }
 
+/** Um Revisor não precisa das credenciais de outros serviços nem de código injetado no Node. */
+const PROIBIDAS_REVISOR =
+  /^(NODE_OPTIONS|DATABASE_URL|AWS_.*|AZURE_.*)$|SECRET|PASSWORD|PASSWD|SENHA|CREDENTIAL|TOKEN(?!S)|API_?KEY|_KEY$/i
+
+export function ambienteRevisor(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(ambienteLimpo(env)).filter(([chave]) => !PROIBIDAS_REVISOR.test(chave)))
+}
+
 export function modeloAgy(override = process.env['COCKPIT_AGY_MODEL']): string {
   const modelo = override?.trim() || MODELO_AGY_PADRAO
   if (!/^gemini-[\w.-]+$/.test(modelo)) {

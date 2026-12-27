@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -86,7 +87,7 @@ describe('criarRevisorAgy', () => {
     expect(existsSync(pastaPrompt)).toBe(false)
   })
 
-  it('suporta cópia descartável ignorando node_modules, out e .git', async () => {
+  it('roda numa cópia sem arquivos ignorados, sensíveis nem .git', async () => {
     const origem = mkdtempSync(join(tmpdir(), 'cockpit-agy-src-'))
     try {
       mkdirSync(join(origem, 'src'), { recursive: true })
@@ -97,11 +98,11 @@ describe('criarRevisorAgy', () => {
       writeFileSync(join(origem, '.env.local'), 'SEGREDO=1', 'utf8')
       writeFileSync(join(origem, 'node_modules', 'pkg', 'x.js'), 'ignorar', 'utf8')
       writeFileSync(join(origem, 'out', 'b.js'), 'ignorar', 'utf8')
-      writeFileSync(join(origem, '.git', 'HEAD'), 'ref', 'utf8')
+      execFileSync('git', ['init'], { cwd: origem, windowsHide: true })
+      writeFileSync(join(origem, '.gitignore'), 'node_modules/\nout/\n', 'utf8')
 
       let cwdUsado = ''
       const revisor = criarRevisorAgy({
-        usarCopiaDescartavel: true,
         validar: async () => {},
         comandoResolvido: { arquivo: 'C:\\Tools\\agy.exe', args: [] },
         executar: async (opcoes) => {

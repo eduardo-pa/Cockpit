@@ -683,6 +683,7 @@ export function App(): React.JSX.Element {
               aoFechar={() => setPreviaAberta(false)}
               tarefa={tarefaPrevia}
               aoVivo={tarefaAtiva?.estado === 'em_revisao' && tarefaAtiva.id === tarefaPrevia?.id}
+              ativa={!!tarefaPrevia && tarefaAtiva?.id === tarefaPrevia.id}
               diff={diff}
               erroDiff={erroDiff}
               aoAtualizarDiff={() => void carregarProjeto()}

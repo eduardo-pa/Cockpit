@@ -37,7 +37,7 @@ npm.cmd run pack:win -- --config.directories.output=dist/Cockpit-Teste-Extra
 - O pacote novo e os antigos usam os mesmos dados do seu usuário (histórico e Papéis). Feche o antigo antes de abrir o novo.
 - Sem `COCKPIT_PROJETO`, o pacote abre o seletor de pasta.
 
-Para rodar sem empacotar, use `npm.cmd run build` e depois `npm.cmd start`. Nesse caso, sem `COCKPIT_PROJETO`, o Cockpit abre a pasta atual.
+Para rodar sem empacotar, use `npm.cmd run build` e depois `npm.cmd start`. Nesse caso, sem `COCKPIT_PROJETO`, o Cockpit abre a pasta atual. Fora do pacote, o histórico e os Papéis ficam em `%APPDATA%\cockpit-dev`, separados dos do programa instalado.
 
 ### Instalador (Windows x64)
 
@@ -147,7 +147,7 @@ O padrão é Claude construindo, Codex revisando e Gemini como Revisor secundár
 1. Na primeira vez com o Claude, abra o terminal (ou **Conferir no terminal**) e confirme a confiança na pasta e as permissões antes de enviar mensagens.
 2. Peça uma pequena mudança. O Claude chama `pedir_revisao` e a Rodada aparece na aba **Revisões**.
 3. Para provocar um Impasse, peça uma mudança com defeito óbvio e mande o Construtor insistir. O Impasse só ocorre se houver Bloqueantes até o limite de Rodadas (2 por padrão). Chamar os dois Revisores não basta.
-4. No **Quadro de Impasse**, escreva o Veredito e clique em **Emitir Veredito**. Confira `docs/vereditos.md` no projeto e a aba **Histórico**.
+4. No **Quadro de Impasse**, escreva o Veredito e clique em **Aprovar o código atual**. Confira `docs/vereditos.md` no projeto e a aba **Histórico**.
 5. Após o Acordo, use **Verificar antes do commit** para checar se o repositório mudou desde a revisão.
 6. Com Codex ou agy como Construtor não há chat, e o terminal fica em destaque. Se o login falhar, use **Reiniciar** ou **Configurar papéis**.
 7. Para a revisão manual, abra **Revisão manual do diff atual**, preencha título e resumo e clique em **Pedir revisão**. Use **Copiar** e cole você mesmo no terminal. O Cockpit não digita no terminal (ADR 0002).

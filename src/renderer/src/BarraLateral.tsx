@@ -31,7 +31,8 @@ export const ROTULO_ESTADO: Record<Tarefa['estado'], string> = {
   em_revisao: 'Em revisão',
   acordo: 'Acordo',
   impasse: 'Impasse',
-  erro_revisor: 'Atenção'
+  erro_revisor: 'Atenção',
+  encerrada: 'Encerrada'
 }
 
 const NOME_CURTO: Record<NomeAgente, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini', local: 'Local' }

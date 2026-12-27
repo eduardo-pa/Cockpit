@@ -20,6 +20,8 @@ export interface ResultadoExecucaoCli {
 }
 
 const TIMEOUT_PADRAO_MS = 180_000
+/** Teto da espera pelo fim do processo encerrado, caso o `close` nunca chegue. */
+const ESPERA_ENCERRAMENTO_MS = 10_000
 const LIMITE_BUFFER_PADRAO_BYTES = 8 * 1024 * 1024
 
 function encerrarArvoreProcesso(filho: ChildProcess): void {
@@ -79,7 +81,16 @@ export function executarCli(opcoes: OpcoesExecucaoCli): Promise<ResultadoExecuca
       clearTimeout(timer)
       opcoes.sinal?.removeEventListener('abort', aoAbortar)
       encerrarArvoreProcesso(filho)
-      reject(erro)
+      if (filho.pid === undefined) {
+        reject(erro)
+        return
+      }
+      // Enquanto o processo vive, o Windows não deixa quem chamou apagar a pasta em que ele roda.
+      const limite = setTimeout(() => reject(erro), ESPERA_ENCERRAMENTO_MS)
+      filho.once('close', () => {
+        clearTimeout(limite)
+        reject(erro)
+      })
     }
 
     const aoAbortar = (): void => {

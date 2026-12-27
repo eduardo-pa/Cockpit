@@ -13,7 +13,16 @@ const NOMES_SENSIVEIS = new Set([
   '.htpasswd',
   '.pgpass',
   '.dockercfg',
-  'credentials.json'
+  'credentials.json',
+  'credentials',
+  'auth.json',
+  '.yarnrc.yml',
+  'wp-config.php',
+  'local.settings.json',
+  'master.key',
+  'terraform.tfstate.backup',
+  '.claude.json',
+  'application_default_credentials.json'
 ])
 const EXTENSOES_SENSIVEIS = [
   '.env',
@@ -42,9 +51,12 @@ export function ehCaminhoSensivel(caminho: string): boolean {
   if (!nome) return false
   if (SUFIXOS_ENV_PERMITIDOS.has(nome)) return false
 
+  if (/^client_secret.*\.json$|^\.env[-_]|\.env\.(?:local|production)$|\.ovpn$/.test(nome)) return true
   if (NOMES_SENSIVEIS.has(nome) || nome.startsWith('.env.') || nome.startsWith('secrets.')) return true
   if (/^id_(?:rsa|dsa|ed25519|ecdsa)/.test(nome)) return true
   if (/^service[-_]?account.*\.json$/.test(nome)) return true
+  if (/^appsettings(?:\.[\w-]+)?\.json$/.test(nome)) return true
+  if (/\/\.(?:kube\/config|aws\/config)$/.test(`/${normalizado}`)) return true
   if (/\/\.(?:aws\/credentials|docker\/config\.json)$/.test(`/${normalizado}`)) return true
 
   return EXTENSOES_SENSIVEIS.some((ext) => nome.endsWith(ext))
@@ -65,19 +77,29 @@ const PADROES_SEGREDO: RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{20,}\b/g,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g
+  // Cabeçalho limitado: sem isso o custo seria quadrático em linhas longas.
+  /\beyJ[A-Za-z0-9_-]{8,2048}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g
 ]
 
 const PADRAO_BEARER = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/=-]+)/gi
 // Janela curta antes do esquema: `Authorization: `, `"Authorization": "`, `authorization=`.
 const CABECALHO_AUTORIZACAO = /authorization["'`]?\s*[:=]\s*["'`]?$/i
-const PADRAO_URL = /(\b[a-z][a-z\d+.-]*:\/\/[^\s:/@'"]+:)([^\s@/'"]+)(@)/gi
+// `Authorization: token …` / `ApiKey …`: esquemas além de Bearer e Basic.
+const PADRAO_ESQUEMA_AUTORIZACAO =
+  /(authorization["'`]?\s*[:=]\s*["'`]?(?:token|apikey|api-key|key)\s+)([A-Za-z0-9._~+/=-]{8,})/gi
+// Lado direito sem aspas de uma declaração é sempre código: o literal precisaria de aspas.
+// Só o trecho anterior à chave interessa: reler a linha toda a cada chave teria custo quadrático.
+const JANELA_DECLARACAO = 256
+const DECLARACAO = /(?:^|[^\w$])(?:const|let|var)\s+[\w$]*$/
+const IDENTIFICADOR = /^[A-Za-z_$][\w$]*(?:(?:\?\.|\.)[A-Za-z_$][\w$]*|\[[^\]]*\]?)*!?$/
+// Esquema limitado pelo mesmo motivo do prefixo de PADRAO_CHAVE: custo quadrático em linhas longas.
+const PADRAO_URL = /(\b[a-z][a-z\d+.-]{0,31}:\/\/[^\s:/@'"]+:)([^\s@/'"]+)(@)/gi
 const PADRAO_FLAG = /(--(?:password|passwd|pwd|token|secret|api-?key|senha)[ \t]+)(["']?)([^\s"'-][^\s"']*)\2/gi
 
 // Chave sensível (com prefixo, aspas/negrito de Markdown, `\"` de JSON escapado) + separador.
 // O prefixo é limitado a 64 caracteres para evitar custo quadrático em linhas longas.
 const PADRAO_CHAVE =
-  /(?<!\w)[\w.-]{0,64}(?:api[_-]?key|access[_-]?key|account[_-]?key|secret(?:[_-]?key)?|token|passw(?:or)?d|passphrase|pwd|senha|private[_-]?key|credential)(?:\\?["'`]|\*\*|__)*\??\s*(:=|=>|[:=](?!=)|\|)(?:\*\*|`)*[ \t]*/gi
+  /(?<!\w)[\w.-]{0,64}(?:api[_-]?key|access[_-]?key|account[_-]?key|client[_-]?key|auth[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|secret[_-]?key[_-]?base|(?<=[_-])pass|secret(?:[_-]?key)?|token|passw(?:or)?d|passphrase|pwd|senha|private[_-]?key|credential)(?:\\?["'`]|\*\*|__)*\??\s*(:=|=>|[:=](?!=)|\|)(?:\*\*|`)*[ \t]*/gi
 
 const TIPO = /^(?:string|number|boolean|bool|any|unknown|null|undefined|void|never|true|false|none|nil|str|int|bytes|object|secretstr)(?:\?|\[\])*$/i
 const RAIZES_CODIGO =
@@ -191,6 +213,11 @@ function redigirLinhaInterna(linha: string): ResultadoLinha {
     redigida = true
     return `${esquema}${espaco}${MARCA_REDIGIDO}`
   })
+  atual = atual.replace(PADRAO_ESQUEMA_AUTORIZACAO, (tudo, prefixo: string, valor: string) => {
+    if (PLACEHOLDER.test(valor)) return tudo
+    redigida = true
+    return `${prefixo}${MARCA_REDIGIDO}`
+  })
   atual = atual.replace(PADRAO_URL, (tudo, prefixo: string, senha: string, arroba: string) => {
     if (PLACEHOLDER.test(senha)) return tudo
     redigida = true
@@ -212,8 +239,11 @@ function redigirLinhaInterna(linha: string): ResultadoLinha {
     const inicioValor = m.index + m[0].length
     const modoLinha = /^[\s+\-*>|#`]*(?:export\s+|set\s+)?$/.test(atual.slice(0, m.index))
     const nomeChave = normalizar(/[\w.-]+/.exec(m[0])![0])
+    const declaracao = sep === '=' && DECLARACAO.test(atual.slice(Math.max(0, m.index - JANELA_DECLARACAO), m.index) + m[0].slice(0, m[0].search(/\s*[:=]/)))
     const trecho =
-      localizarValor(atual, inicioValor, modoLinha, sep === '=>', nomeChave) ?? literalDeFallback(atual, inicioValor)
+      declaracao && IDENTIFICADOR.test(/^[^\s;,)}]*/.exec(atual.slice(inicioValor))![0])
+        ? literalDeFallback(atual, inicioValor)
+        : localizarValor(atual, inicioValor, modoLinha, sep === '=>', nomeChave) ?? literalDeFallback(atual, inicioValor)
     if (!trecho) continue
     if (trecho.bloco) {
       if (sep !== '|') abreBloco = true // `| chave | |` é linha de tabela, não bloco

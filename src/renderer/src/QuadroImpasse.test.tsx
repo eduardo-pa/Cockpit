@@ -55,14 +55,18 @@ describe('QuadroImpasse', () => {
 
     const campo = screen.getByRole('textbox') as HTMLTextAreaElement
     await user.type(campo, 'Minha decisão')
-    await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
+    const aprovar = async (): Promise<void> => {
+      await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
+      await user.click(screen.getByRole('button', { name: /^Confirmar/ }))
+    }
+    await aprovar()
 
     expect(await screen.findByText(/EISDIR/)).toBeTruthy()
     expect(campo.value).toBe('Minha decisão')
     expect((screen.getByRole('button', { name: 'Aprovar o código atual' }) as HTMLButtonElement).disabled).toBe(false)
 
     // Nova tentativa chama novamente.
-    await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
+    await aprovar()
     expect(aoEnviarVeredito).toHaveBeenCalledTimes(2)
 
     // Trocar Tarefa limpa o rascunho.
@@ -115,15 +119,26 @@ describe('QuadroImpasse', () => {
 })
 
 describe('QuadroImpasse: tipo do Veredito', () => {
-  it.each([
-    ['Aprovar o código atual', 'aprovar'],
-    ['Exigir mudanças', 'mudar']
-  ])('o botão "%s" envia o tipo %s', async (nome, tipo) => {
+  it('"Exigir mudanças" envia com um clique', async () => {
+    const user = userEvent.setup()
+    const enviar = vi.fn().mockResolvedValue({ ok: true })
+    render(<QuadroImpasse tarefa={tarefaImpasse('t9')} aoVerRevisoes={vi.fn()} aoEnviarVeredito={enviar} />)
+    await user.type(screen.getByRole('textbox', { name: 'Veredito' }), 'Decisão')
+    await user.click(screen.getByRole('button', { name: 'Exigir mudanças' }))
+    expect(enviar).toHaveBeenCalledWith('t9', 'Decisão', 'mudar')
+  })
+
+  it('aprovar pede confirmação, e mudar o texto a desfaz', async () => {
     const user = userEvent.setup()
     const enviar = vi.fn().mockResolvedValue({ ok: true })
     render(<QuadroImpasse tarefa={tarefaImpasse('t9')} aoVerRevisoes={vi.fn()} aoEnviarVeredito={enviar} />)
     await user.type(screen.getByRole('textbox'), 'Decisão')
-    await user.click(screen.getByRole('button', { name: nome }))
-    expect(enviar).toHaveBeenCalledWith('t9', 'Decisão', tipo)
+    await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
+    expect(enviar).not.toHaveBeenCalled()
+    await user.type(screen.getByRole('textbox'), '!')
+    await user.click(screen.getByRole('button', { name: 'Aprovar o código atual' }))
+    expect(enviar).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Confirmar: aprovar com os Bloqueantes' }))
+    expect(enviar).toHaveBeenCalledExactlyOnceWith('t9', 'Decisão!', 'aprovar')
   })
 })

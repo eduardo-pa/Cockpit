@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -80,6 +80,22 @@ describe('listarComandos', () => {
       expect(lista.find((c) => c.nome === 'eng:review')).toMatchObject({ descricao: 'Ativo', origem: 'plugin' })
       expect(lista.find((c) => c.nome === 'off:oculto')).toBeUndefined()
       expect(lista.find((c) => c.nome === 'sync:oi')).toMatchObject({ descricao: 'Sync', origem: 'plugin' })
+    })
+  })
+
+  it('ignora skill ligada por junção no projeto e aceita a do usuário', () => {
+    comAmbiente((home, projeto) => {
+      const fora = join(home, '..', 'fora')
+      gravar(join(fora, 'doprojeto', 'SKILL.md'), '---\nname: ligada-projeto\n---\n')
+      gravar(join(fora, 'dousuario', 'SKILL.md'), '---\nname: ligada-usuario\n---\n')
+      for (const [base, nome] of [[projeto, 'doprojeto'], [home, 'dousuario']] as const) {
+        mkdirSync(join(base, '.claude', 'skills'), { recursive: true })
+        symlinkSync(join(fora, nome), join(base, '.claude', 'skills', nome), 'junction')
+      }
+
+      const nomes = listarComandos(home, projeto).map((c) => c.nome)
+      expect(nomes).not.toContain('ligada-projeto')
+      expect(nomes).toContain('ligada-usuario')
     })
   })
 

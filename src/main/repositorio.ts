@@ -62,6 +62,9 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
   mkdirSync(dirname(caminhoBanco), { recursive: true })
   const db = new DatabaseSync(caminhoBanco)
 
+  // Espera um escritor concorrente em vez de falhar na hora.
+  db.exec('PRAGMA busy_timeout = 5000')
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS tarefas (
       id TEXT PRIMARY KEY,
@@ -113,7 +116,7 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
 
   const stmtListarTarefas = db.prepare(`
     SELECT dados_json FROM tarefas
-    WHERE projeto = ?
+    WHERE chave_pasta(projeto) = ?
     ORDER BY atualizada_em DESC
   `)
 
@@ -172,7 +175,7 @@ export function abrirRepositorioSqlite(caminhoBanco: string): RepositorioCockpit
       stmtSalvarTarefa.run(tarefa.id, projeto, normalizarIso(tarefa.atualizadaEm), JSON.stringify(tarefa))
     },
     listarTarefas(projeto) {
-      const linhas = stmtListarTarefas.all(projeto) as { dados_json: string }[]
+      const linhas = stmtListarTarefas.all(chavePasta(projeto)) as { dados_json: string }[]
       const tarefas: Tarefa[] = []
       for (const l of linhas) {
         try {

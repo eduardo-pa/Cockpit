@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { ErroRespostaRevisor } from '../../domain/revisor'
 import { criarRevisorCodex } from './codex'
@@ -61,6 +62,35 @@ describe('criarRevisorCodex', () => {
       uso: { entrada: 50, saida: 15, total: 65, estimativa: false }
     })
   })
+
+  it('dá à revisão o mesmo prazo do Agente local, não os 3 minutos padrão dos CLIs', async () => {
+    const executar = vi.fn(async (_opcoes: OpcoesExecucaoCli) => ({ codigo: 1, stdout: '', stderr: '' }))
+    const revisor = criarRevisorCodex({
+      validar: async () => {}, copiar: async () => {}, comandoResolvido: { arquivo: process.execPath, args: [] }, executar
+    })
+    const entrada = { tarefa: 'T', resumoMudanca: 'R', diff: '+x' }
+    await revisor.revisar(entrada, { pastaProjeto: process.cwd() }).catch(() => {})
+    await revisor.revisar(entrada, { pastaProjeto: process.cwd(), timeoutMs: 700 }).catch(() => {})
+    expect(executar.mock.calls.map(([o]) => o.timeoutMs)).toEqual([15 * 60_000, 700])
+  })
+
+  it('apaga a cópia do projeto quando o tempo esgota, mesmo com um processo neto nela', async () => {
+    let copia = ''
+    const neto = "require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},8000)'],{stdio:'ignore'});setTimeout(()=>{},8000)"
+    const revisor = criarRevisorCodex({
+      validar: async () => {},
+      comandoResolvido: { arquivo: process.execPath, args: ['-e', neto] },
+      copiar: async (_origem, destino) => {
+        copia = destino
+        mkdirSync(destino)
+        writeFileSync(join(destino, 'fonte.ts'), 'código')
+      }
+    })
+    await expect(
+      revisor.revisar({ tarefa: 'T', resumoMudanca: 'R', diff: '+x' }, { pastaProjeto: process.cwd(), timeoutMs: 700 })
+    ).rejects.toThrow(/Tempo limite/)
+    expect(existsSync(join(copia, '..'))).toBe(false)
+  }, 20_000)
 
   it('falha quando código de saída não é zero ou resposta é inválida', async () => {
     const falhaExit = criarRevisorCodex({

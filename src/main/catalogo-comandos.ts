@@ -1,17 +1,18 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { COMANDOS_NATIVOS, lerFrontmatter, type Comando } from '../shared/comandos'
 
 const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const subpastas = (dir: string): string[] => {
+const subpastas = (dir: string, seguirLinks = true): string[] => {
   try {
     if (!existsSync(dir)) return []
     const achadas: string[] = []
     for (const n of readdirSync(dir)) {
       const p = join(dir, n)
       try {
-        if (statSync(p).isDirectory()) achadas.push(p)
+        // No Windows, `lstat` não trata uma junção como pasta.
+        if ((seguirLinks ? statSync(p) : lstatSync(p)).isDirectory()) achadas.push(p)
       } catch {
         // Ignora entrada inacessível.
       }
@@ -31,27 +32,42 @@ const lerJson = (arquivo: string): Record<string, unknown> | undefined => {
   }
 }
 
+/** Só o frontmatter interessa: um arquivo enorme não pode travar o processo principal. */
+function lerInicio(arquivo: string): string {
+  const buffer = Buffer.alloc(16 * 1024)
+  const fd = openSync(arquivo, 'r')
+  try {
+    return buffer.toString('utf8', 0, readSync(fd, buffer, 0, buffer.length, 0))
+  } finally {
+    closeSync(fd)
+  }
+}
+
+const NOME_VALIDO = /^[\p{L}\p{N}][\p{L}\p{N}_.:-]{0,120}$/u
+const limparDescricao = (texto: string): string => texto.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, 300)
+const PROFUNDIDADE_MAXIMA = 4
+
 /** Skills em `<dir>/<skill>/SKILL.md`, descendo até dois níveis extras (sincronizadas ficam em `synced/<conta>/<skill>`). */
-function skillsEm(dir: string, prefixo: string, origem: Comando['origem'], nivel = 0): Comando[] {
+function skillsEm(dir: string, prefixo: string, origem: Comando['origem'], seguirLinks = true, nivel = 0): Comando[] {
   const achados: Comando[] = []
-  for (const pasta of subpastas(dir)) {
+  for (const pasta of subpastas(dir, seguirLinks)) {
     const arquivo = join(pasta, 'SKILL.md')
     if (existsSync(arquivo)) {
       try {
-        const fm = lerFrontmatter(readFileSync(arquivo, 'utf8'))
+        const fm = lerFrontmatter(lerInicio(arquivo))
         achados.push({ nome: prefixo + (fm.name ?? basename(pasta)), descricao: fm.description ?? '', origem, interativo: false })
       } catch {
         // Ignora SKILL.md ilegível.
       }
     } else if (nivel < 2) {
-      achados.push(...skillsEm(pasta, prefixo, origem, nivel + 1))
+      achados.push(...skillsEm(pasta, prefixo, origem, seguirLinks, nivel + 1))
     }
   }
   return achados
 }
 
 /** Comandos personalizados em `<dir>/**.md`; subpastas viram prefixo `pasta:nome`. */
-function comandosEm(dir: string, prefixo: string, origem: Comando['origem']): Comando[] {
+function comandosEm(dir: string, prefixo: string, origem: Comando['origem'], nivel = 0): Comando[] {
   try {
     if (!existsSync(dir)) return []
     const achados: Comando[] = []
@@ -59,9 +75,12 @@ function comandosEm(dir: string, prefixo: string, origem: Comando['origem']): Co
       const caminho = join(dir, n)
       try {
         if (statSync(caminho).isDirectory()) {
-          achados.push(...comandosEm(caminho, `${prefixo}${n}:`, origem))
+          // Limite contra junções que apontam de volta para a própria pasta.
+          if (nivel < PROFUNDIDADE_MAXIMA && !lstatSync(caminho).isSymbolicLink()) {
+            achados.push(...comandosEm(caminho, `${prefixo}${n}:`, origem, nivel + 1))
+          }
         } else if (n.endsWith('.md')) {
-          const fm = lerFrontmatter(readFileSync(caminho, 'utf8'))
+          const fm = lerFrontmatter(lerInicio(caminho))
           achados.push({ nome: prefixo + n.slice(0, -3), descricao: fm.description ?? '', origem, interativo: false })
         }
       } catch {
@@ -119,11 +138,15 @@ export function listarComandos(home: string, pastaProjeto: string): Comando[] {
     ...COMANDOS_NATIVOS,
     ...comandosEm(join(pastaProjeto, '.claude', 'commands'), '', 'comando'),
     ...comandosEm(join(claude, 'commands'), '', 'comando'),
-    ...skillsEm(join(pastaProjeto, '.claude', 'skills'), '', 'skill'),
+    // Um link no projeto não pode puxar arquivos de fora; os do usuário são escolha dele.
+    ...skillsEm(join(pastaProjeto, '.claude', 'skills'), '', 'skill', false),
     ...skillsEm(join(claude, 'skills'), '', 'skill'),
     ...plugins(claude)
   ]
   // O primeiro vence: projeto antes do usuário, como no Claude Code.
   const vistos = new Set<string>()
-  return todos.filter((c) => !vistos.has(c.nome) && vistos.add(c.nome))
+  // O nome vai para o terminal quando o humano escolhe o comando: só caracteres simples.
+  return todos
+    .filter((c) => NOME_VALIDO.test(c.nome) && !vistos.has(c.nome) && vistos.add(c.nome))
+    .map((c) => ({ ...c, descricao: limparDescricao(c.descricao) }))
 }

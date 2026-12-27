@@ -1,50 +1,32 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, relative, sep } from 'node:path'
-import { ehCaminhoSensivel, sanitizarTexto } from '../../domain/protecao-credenciais'
+import { join } from 'node:path'
+import { sanitizarTexto } from '../../domain/protecao-credenciais'
 import {
   montarPromptRevisao,
   parsearParecerRevisor,
   parsearSaidaAgyJson,
+  PRAZO_REVISAO_MS,
   SCHEMA_PARECER_REVISOR,
   type EntradaRevisao,
   type OpcoesChamadaRevisor,
   type ParecerRevisor,
   type RevisorPort
 } from '../../domain/revisor'
-import { ambienteLimpo, ARGS_AGY_SEM_CREDITOS, modeloAgy, resolverAgente, validarAssinatura } from '../assinaturas'
+import { ambienteRevisor, ARGS_AGY_SEM_CREDITOS, modeloAgy, resolverAgente, validarAssinatura } from '../assinaturas'
 import type { ComandoResolvido } from '../resolver-executavel'
+import { copiarArquivosRevisaveis } from './git-diff'
 import { executarCli, type OpcoesExecucaoCli, type ResultadoExecucaoCli } from './executar-cli'
 
-/**
- * Validado empiricamente no Windows: `agy --mode plan --sandbox` negou
- * criação de arquivos e `RunCommand` (`denied_actions`). Ainda assim,
- * `usarCopiaDescartavel` fica disponível como opção de isolamento extra.
- */
-export const USAR_COPIA_DESCARTAVEL_PADRAO = false
 const LIMITE_PROMPT_DIRETO_CHARS = 20_000
 
 export interface OpcoesAdaptadorAgy {
   modelo?: string
-  usarCopiaDescartavel?: boolean
+  copiar?: typeof copiarArquivosRevisaveis
   comandoResolvido?: ComandoResolvido
   executar?: (opcoes: OpcoesExecucaoCli) => Promise<ResultadoExecucaoCli>
   validar?: typeof validarAssinatura
-}
-
-function copiarProjetoDescartavel(origem: string, destino: string): void {
-  cpSync(origem, destino, {
-    recursive: true,
-    filter: (caminho) => {
-      if (caminho === origem) return true
-      const rel = relative(origem, caminho)
-      const partes = rel.split(sep)
-      if (partes.includes('node_modules') || partes.includes('out') || partes.includes('.git')) {
-        return false
-      }
-      return !ehCaminhoSensivel(basename(caminho))
-    }
-  })
 }
 
 /**
@@ -54,7 +36,7 @@ function copiarProjetoDescartavel(origem: string, destino: string): void {
  */
 export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): RevisorPort {
   const validar = opcoesAdaptador.validar ?? validarAssinatura
-  const usarCopiaDescartavel = opcoesAdaptador.usarCopiaDescartavel ?? USAR_COPIA_DESCARTAVEL_PADRAO
+  const copiar = opcoesAdaptador.copiar ?? copiarArquivosRevisaveis
   const rodar = opcoesAdaptador.executar ?? executarCli
 
   return {
@@ -62,11 +44,12 @@ export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): Revis
     async revisar(entrada: EntradaRevisao, opcoes: OpcoesChamadaRevisor): Promise<ParecerRevisor> {
       const comando = opcoesAdaptador.comandoResolvido ?? resolverAgente('agy', opcoes.pastaProjeto)
       const modelo = modeloAgy(opcoesAdaptador.modelo)
-      const env = ambienteLimpo()
+      const env = ambienteRevisor()
       await validar({
         agente: 'agy',
         comando,
-        cwd: opcoes.pastaProjeto,
+        // Fora do projeto: o CLI não carrega a configuração dele.
+        cwd: tmpdir(),
         env,
         executar: rodar,
         ...(opcoes.sinal ? { sinal: opcoes.sinal } : {})
@@ -74,13 +57,11 @@ export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): Revis
 
       const pastaTemp = mkdtempSync(join(tmpdir(), 'cockpit-agy-'))
       const caminhoSchema = join(pastaTemp, 'parecer-schema.json')
-      let cwdExecucao = opcoes.pastaProjeto
+      // O CLI só enxerga uma cópia do que o Git não ignora: `.env` e afins ficam de fora.
+      const cwdExecucao = join(pastaTemp, 'copia-projeto')
       try {
         writeFileSync(caminhoSchema, JSON.stringify(SCHEMA_PARECER_REVISOR, null, 2), 'utf8')
-        if (usarCopiaDescartavel) {
-          cwdExecucao = join(pastaTemp, 'copia-projeto')
-          copiarProjetoDescartavel(opcoes.pastaProjeto, cwdExecucao)
-        }
+        await copiar(opcoes.pastaProjeto, cwdExecucao, opcoes.sinal)
 
         const promptCompleto = montarPromptRevisao(entrada)
         const args = [
@@ -115,7 +96,7 @@ export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): Revis
           args,
           cwd: cwdExecucao,
           env,
-          ...(opcoes.timeoutMs !== undefined ? { timeoutMs: opcoes.timeoutMs } : {}),
+          timeoutMs: opcoes.timeoutMs ?? PRAZO_REVISAO_MS,
           ...(opcoes.sinal ? { sinal: opcoes.sinal } : {})
         })
 
@@ -128,7 +109,8 @@ export function criarRevisorAgy(opcoesAdaptador: OpcoesAdaptadorAgy = {}): Revis
         return parsearParecerRevisor('agy', texto, uso)
       } finally {
         try {
-          rmSync(pastaTemp, { recursive: true, force: true })
+          // Um processo recém-encerrado ainda segura a pasta por um instante no Windows.
+          await rm(pastaTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         } catch {
           // Melhor esforço ao limpar pasta temporária.
         }

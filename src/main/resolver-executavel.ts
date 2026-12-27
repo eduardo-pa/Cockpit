@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 export interface ComandoResolvido {
@@ -44,7 +44,15 @@ export function depsReaisResolucao(pastasProibidas: string[] = []): Dependencias
 }
 
 function dentroDePastaProibida(candidato: string, proibidas: string[], plataforma: NodeJS.Platform): boolean {
-  const norm = (s: string): string => (plataforma === 'win32' ? resolve(s).toLowerCase() : resolve(s))
+  // Junções e nomes curtos do Windows não podem esconder um caminho dentro do projeto.
+  const real = (s: string): string => {
+    try {
+      return realpathSync.native(s)
+    } catch {
+      return resolve(s)
+    }
+  }
+  const norm = (s: string): string => (plataforma === 'win32' ? real(s).toLowerCase() : real(s))
   const c = norm(candidato)
   for (const p of proibidas) {
     const base = norm(p)

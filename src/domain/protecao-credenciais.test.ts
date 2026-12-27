@@ -281,3 +281,12 @@ describe('formatos e arquivos que escapavam', () => {
     expect(ehCaminhoSensivel('.env.example')).toBe(false)
   })
 })
+
+describe('custo em linhas longas', () => {
+  // Custo quadrático: cada um levava de 4 a 30 segundos.
+  it.each(['a.b.c.', 'ey' + 'Jaaaaaaaa-', 'tok' + 'en="'])('não cresce ao quadrado com 256 KB de "%s" em uma linha', (trecho) => {
+    const inicio = performance.now()
+    sanitizarTexto(trecho.repeat(Math.ceil(262_144 / trecho.length)))
+    expect(performance.now() - inicio).toBeLessThan(3_000)
+  }, 60_000)
+})

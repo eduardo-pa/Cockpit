@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, openSync, readSync, lstatSync } from 'node:fs'
-import { join } from 'node:path'
-import { ehCaminhoSensivel, sanitizarDiff } from '../../domain/protecao-credenciais'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, lstatSync, realpathSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { ehCaminhoSensivel, sanitizarDiff, sanitizarTexto } from '../../domain/protecao-credenciais'
 import { cortarUtf8 } from '../../shared/texto'
 import { depsReaisResolucao, ErroCliNaoEncontrado, resolverNoPath } from '../resolver-executavel'
 
@@ -44,6 +45,8 @@ export interface DiffProjeto {
   identificacao: string
   identificacaoCodigo: string
   impedimentoCommit?: string
+  indiceVazio: boolean
+  naoConferivel?: boolean
   topo: string
   prefixo: string
 }
@@ -57,7 +60,14 @@ function resolverGit(pastaProjeto: string): string {
 }
 
 function envSeguro(): NodeJS.ProcessEnv {
-  return { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' }
+  return {
+    ...process.env,
+    NoDefaultCurrentDirectoryInExePath: '1',
+    // Num "partial clone" o diff busca o objeto que falta, e o `.git/config` da pasta escolhe o
+    // programa que faz a busca. Nada de busca nem de protocolo remoto: o Cockpit só lê o que está aqui.
+    GIT_NO_LAZY_FETCH: '1',
+    GIT_ALLOW_PROTOCOL: 'none'
+  }
 }
 
 interface ResultadoGitLimitado {
@@ -179,7 +189,16 @@ async function obterEscopoGit(
  * `git diff` executa os filtros `clean`/`process`. Os da configuração do usuário (ex.: Git LFS)
  * valem; os definidos dentro da pasta aberta, inclusive em submódulos, impedem o diff.
  */
-async function recusarFiltrosLocais(gitExe: string, pasta: string, sinal?: AbortSignal): Promise<void> {
+async function recusarFiltrosLocais(
+  gitExe: string,
+  pasta: string,
+  sinal?: AbortSignal,
+  visitadas = new Set<string>()
+): Promise<void> {
+  // Um submódulo que aponta de volta (junção ou link) não pode recursar para sempre.
+  const real = realpathSync.native(pasta).toLowerCase()
+  if (visitadas.has(real)) return
+  visitadas.add(real)
   const config = await rodarGitLimitado(
     gitExe,
     pasta,
@@ -208,7 +227,7 @@ async function recusarFiltrosLocais(gitExe: string, pasta: string, sinal?: Abort
   for (const entrada of indice.stdout.split('\0')) {
     if (!entrada.startsWith('160000 ')) continue
     const submodulo = join(pasta, entrada.slice(entrada.indexOf('\t') + 1))
-    if (existsSync(join(submodulo, '.git'))) await recusarFiltrosLocais(gitExe, submodulo, sinal)
+    if (existsSync(join(submodulo, '.git'))) await recusarFiltrosLocais(gitExe, submodulo, sinal, visitadas)
   }
 }
 
@@ -228,6 +247,60 @@ function extrairArquivosNumstat(numstat: string): { arquivos: string[]; binarios
     if (add === '-' && del === '-') binarios.push(caminho)
   }
   return { arquivos, binarios }
+}
+
+const LIMITE_COPIA_ARQUIVO = 2 * 1024 * 1024
+/** Linha maior que isto é conteúdo gerado; redigi-la poderia travar o app. */
+const LIMITE_COPIA_LINHA = 32 * 1024
+const LIMITE_COPIA_TOTAL = 64 * 1024 * 1024
+/** Configuração e instruções de agentes da própria pasta: o CLI do Revisor as obedeceria. O `AGENTS.md` já vai citado no prompt. */
+const ARQUIVOS_DE_AGENTE =
+  /(^|\/)\.(claude|codex|agents?|gemini|antigravity)(\/|$)|(^|\/)(\.mcp\.json|agents(\.override)?\.md|claude(\.local)?\.md|gemini\.md)$/i
+
+/**
+ * Copia para `destino` só o que o Git não ignora, sem arquivos sensíveis, links nem configuração
+ * de agentes, e redige as credenciais dos demais. É o que Codex e Gemini enxergam: um `.env`
+ * ignorado não vai junto.
+ * Sem repositório Git, nada é copiado.
+ */
+export async function copiarArquivosRevisaveis(pasta: string, destino: string, sinal?: AbortSignal): Promise<void> {
+  mkdirSync(destino, { recursive: true })
+  const gitExe = resolverGit(pasta)
+  const r = await rodarGitLimitado(
+    gitExe,
+    pasta,
+    ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    4 * 1024 * 1024,
+    sinal
+  )
+  if (r.codigo !== 0 || r.excedeu) return
+  const raiz = realpathSync.native(pasta)
+  let total = 0
+  for (const relativo of new Set(r.stdout.split('\0').filter(Boolean))) {
+    // O registro de Vereditos fica de fora: os Revisores recebem os do banco (ADR 0009).
+    if (ARQUIVOS_DE_AGENTE.test(relativo) || /(^|\/)docs\/vereditos\.md$/i.test(relativo)) continue
+    // O caminho inteiro também conta: `.docker/config.json` só é sensível pela pasta.
+    if ([relativo, ...relativo.split('/')].some(ehCaminhoSensivel)) continue
+    try {
+      const origem = join(pasta, relativo)
+      const st = lstatSync(origem)
+      if (!st.isFile() || st.size > LIMITE_COPIA_ARQUIVO || total + st.size > LIMITE_COPIA_TOTAL) continue
+      // Uma junção no caminho poderia trazer arquivos de fora do projeto.
+      const desdeARaiz = relative(raiz, realpathSync.native(origem))
+      if (desdeARaiz === '..' || desdeARaiz.startsWith('..' + sep) || isAbsolute(desdeARaiz)) continue
+      const conteudo = await readFile(origem)
+      // Sem os bytes nulos, o texto em UTF-16 também é reconhecido.
+      const texto = conteudo.toString('utf8').replaceAll('\0', '')
+      if (texto.split('\n').some((linha) => linha.length > LIMITE_COPIA_LINHA)) continue
+      const seguro = sanitizarTexto(texto)
+      const alvo = join(destino, relativo)
+      mkdirSync(dirname(alvo), { recursive: true })
+      await writeFile(alvo, seguro.redigido ? seguro.texto : conteudo)
+      total += st.size
+    } catch {
+      // Arquivo apagado ou ilegível: fica de fora da cópia.
+    }
+  }
 }
 
 export async function ehRepositorioGit(pastaProjeto: string): Promise<boolean> {
@@ -274,14 +347,36 @@ export async function obterIdentificacaoProjeto(pastaProjeto: string, sinal?: Ab
   return (await obterDiffProjeto(pastaProjeto, sinal)).identificacao
 }
 
+/** Conteúdo omitido do Parecer ainda entra na identificação: mudar o arquivo invalida o Acordo. */
+function incluirNoHash(caminho: string, hash: ReturnType<typeof createHash>): boolean {
+  try {
+    if (!lstatSync(caminho).isFile()) return true
+    const parcial = createHash('sha256')
+    const bloco = Buffer.allocUnsafe(64 * 1024)
+    const fd = openSync(caminho, 'r')
+    try {
+      for (let lidos = readSync(fd, bloco); lidos > 0; lidos = readSync(fd, bloco)) parcial.update(bloco.subarray(0, lidos))
+    } finally {
+      closeSync(fd)
+    }
+    hash.update(parcial.digest())
+    return true
+  } catch {
+    hash.update('ilegível')
+    return false
+  }
+}
+
 function formatarArquivoNovo(
   topo: string,
   relativo: string,
   hash: ReturnType<typeof createHash>
-): { texto: string; omitido: boolean; motivo?: 'sensivel' | 'binario' | 'grande' | 'erro' } {
+): { texto: string; omitido: boolean; motivo?: 'sensivel' | 'binario' | 'grande' | 'erro'; ilegivel?: boolean } {
   const cabeca = `diff --git a/${relativo} b/${relativo}\nnew file mode 100644\n--- /dev/null\n+++ b/${relativo}`
   if (ehCaminhoSensivel(relativo)) {
+    const lido = incluirNoHash(join(topo, relativo), hash)
     return {
+      ilegivel: !lido,
       texto: `${cabeca}\n[conteúdo omitido: arquivo sensível]`,
       omitido: true,
       motivo: 'sensivel'
@@ -293,7 +388,9 @@ function formatarArquivoNovo(
     const st = lstatSync(caminho)
     if (!st.isFile()) return { texto: '', omitido: true, motivo: 'erro' }
     if (st.size > LIMITE_UNTRACKED_BYTES) {
+      const lido = incluirNoHash(caminho, hash)
       return {
+        ilegivel: !lido,
         texto: `${cabeca}\n[arquivo novo omitido: ${st.size} bytes]`,
         omitido: true,
         motivo: 'grande'
@@ -416,7 +513,7 @@ export async function obterDiffProjeto(pastaProjeto: string, sinal?: AbortSignal
     if (f.motivo === 'sensivel') sensiveisOmitidos.add(rel)
     if (f.motivo === 'binario') binariosOmitidos.add(rel)
     if (f.motivo === 'grande') grandesOmitidos.add(rel)
-    if (f.motivo === 'erro') errosOmitidos.add(rel)
+    if (f.motivo === 'erro' || f.ilegivel) errosOmitidos.add(rel)
     if (f.texto) {
       if (f.motivo === 'sensivel') {
         blocosNovos.push(f.texto)
@@ -490,11 +587,14 @@ export async function obterDiffProjeto(pastaProjeto: string, sinal?: AbortSignal
   return {
     identificacaoCodigo,
     impedimentoCommit,
+    indiceVazio: preparados.length === 0,
     texto,
     vazio,
     incompleto: motivosIncompleto.length > 0,
     motivosIncompleto,
     truncado,
+    // Trecho cortado ou arquivo ilegível fica fora da identificação.
+    naoConferivel: truncado || errosOmitidos.size > 0,
     arquivos: [...arquivosSet].sort(),
     arquivosOmitidos,
     arquivosPorSecao: {

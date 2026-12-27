@@ -1,13 +1,30 @@
 import { request } from 'node:http'
 import { modeloLocalValido } from '../../domain/papeis'
+import { sanitizarTexto } from '../../domain/protecao-credenciais'
 import {
   montarPromptRevisao,
   parsearSaidaLocal,
+  PRAZO_REVISAO_MS,
   SCHEMA_PARECER_REVISOR,
   type RevisorPort
 } from '../../domain/revisor'
 
 const MAX_RESPOSTA = 1024 * 1024
+
+function motivoDoServidor(corpo: string): string {
+  let texto = corpo
+  try {
+    const json = JSON.parse(corpo) as { error?: unknown }
+    const erro = json.error
+    if (typeof erro === 'string') texto = erro
+    else if (typeof erro === 'object' && erro !== null && 'message' in erro) texto = String(erro.message)
+    else return ''
+  } catch {
+    // Texto simples.
+  }
+  texto = sanitizarTexto(texto.trim()).texto.slice(0, 300)
+  return texto ? ` Motivo informado: ${texto}` : ''
+}
 
 /** Conexão direta, sem proxy, redirecionamento ou endereço recebido do projeto. */
 export function solicitar(porta: number, sinal: AbortSignal, corpo?: string): Promise<string> {
@@ -25,8 +42,24 @@ export function solicitar(porta: number, sinal: AbortSignal, corpo?: string): Pr
     }, (res) => {
       res.on('error', falha)
       if (res.statusCode !== 200) {
-        reject(new Error(`Servidor local retornou HTTP ${res.statusCode}. Confira o modelo e o tamanho do contexto.`))
-        res.destroy()
+        let recusado = false
+        const recusa = (detalhe: string): void => {
+          if (recusado) return
+          recusado = true
+          const pedido = corpo === undefined ? '' : ` O pedido tem cerca de ${Math.ceil(corpo.length / 3.5)} tokens.`
+          reject(new Error(
+            `Servidor local retornou HTTP ${res.statusCode}. Confira o modelo e o tamanho do contexto.${pedido}${detalhe}`
+          ))
+          res.destroy()
+        }
+        // Só o começo do corpo: é nele que o LM Studio diz o motivo (ex.: contexto pequeno).
+        let erro = ''
+        res.setEncoding('utf8')
+        res.on('data', (parte: string) => {
+          erro += parte
+          if (erro.length > 4096) recusa(motivoDoServidor(erro))
+        })
+        res.on('end', () => recusa(motivoDoServidor(erro)))
         return
       }
       const partes: Buffer[] = []
@@ -85,7 +118,7 @@ export function criarRevisorLocal(modelo: string | undefined, porta = 1234): Rev
           json_schema: { name: 'parecer', strict: true, schema: SCHEMA_PARECER_REVISOR }
         }
       })
-      const prazo = AbortSignal.timeout(opcoes.timeoutMs ?? 180_000)
+      const prazo = AbortSignal.timeout(opcoes.timeoutMs ?? PRAZO_REVISAO_MS)
       const sinal = opcoes.sinal ? AbortSignal.any([opcoes.sinal, prazo]) : prazo
       try {
         const resposta = await solicitar(porta, sinal, corpo)

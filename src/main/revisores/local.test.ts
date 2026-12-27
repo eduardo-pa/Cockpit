@@ -155,6 +155,15 @@ describe('Revisor local por HTTP', () => {
     await expect(local.revisar(entrada, { ...opcoes, timeoutMs: 50 })).rejects.toThrow(/Tempo limite/)
   })
 
+  it('informa o motivo do servidor, saneado, e o tamanho do pedido', async () => {
+    const porta = await iniciar((_req, res) => {
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'context length exceeded' } }))
+    })
+    await expect(criarRevisorLocal(modelo, porta).revisar(entrada, opcoes))
+      .rejects.toThrow(/HTTP 400.*tokens\. Motivo informado: context length exceeded/)
+  })
+
   it('recusa respostas grandes', async () => {
     const porta = await iniciar((_req, res) => res.end('x'.repeat(1024 * 1024 + 1)))
     await expect(criarRevisorLocal(modelo, porta).revisar(entrada, opcoes)).rejects.toThrow(/1 MiB/)

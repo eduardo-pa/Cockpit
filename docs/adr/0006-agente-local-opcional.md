@@ -18,7 +18,7 @@ O identificador fica em `modeloLocal` junto aos Papéis do projeto no SQLite. As
 
 O Cockpit não consulta o servidor ao abrir o projeto. Somente ao clicar em **Consultar modelos** o processo principal faz um GET para [`/v1/models`](https://lmstudio.ai/docs/developer/openai-compat/models) em `127.0.0.1:1234`, com prazo de cinco segundos. A consulta não envia contexto nem seleciona um Agente. O preload recebe somente identificadores válidos e sem duplicatas. A entrada manual continua disponível.
 
-Em cada revisão local o processo principal faz um único POST para `http://127.0.0.1:1234/v1/chat/completions`. Ambas as operações usam conexão direta, sem autenticação, proxy ou redirecionamento. Não há ferramentas disponíveis para o Agente local. A resposta deve identificar o modelo escolhido, indicar conclusão normal e conter um parecer válido. O limite é de três minutos e 1 MiB de resposta. O consumo informado entra na aba Limites.
+Em cada revisão local o processo principal faz um único POST para `http://127.0.0.1:1234/v1/chat/completions`. Ambas as operações usam conexão direta, sem autenticação, proxy ou redirecionamento. Não há ferramentas disponíveis para o Agente local. A resposta deve identificar o modelo escolhido, indicar conclusão normal e conter um parecer válido. O prazo é de 15 minutos, o mesmo dos Revisores remotos, e a resposta tem limite de 1 MiB. O consumo informado entra na aba Limites.
 
 ## Consequências
 

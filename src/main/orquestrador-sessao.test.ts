@@ -254,6 +254,36 @@ describe('criarOrquestradorSessao', () => {
   })
 })
 
+describe('criarOrquestradorSessao: documentos do projeto', () => {
+  it('dá prioridade aos ADRs mais novos quando nem todos cabem', async () => {
+    const pasta = mkdtempSync(join(tmpdir(), 'cockpit-orq-adrs-'))
+    try {
+      mkdirSync(join(pasta, 'docs', 'adr'), { recursive: true })
+      for (const n of [1, 2, 3]) writeFileSync(join(pasta, 'docs', 'adr', `000${n}-x.md`), 'a'.repeat(7_000))
+      let documentos = ''
+      const sessao = criarOrquestradorSessao({
+        pastaProjeto: pasta,
+        revisorPrincipal: {
+          nome: 'agy',
+          revisar: async (entrada) => {
+            documentos = entrada.documentosProjeto ?? ''
+            return { revisor: 'agy', semBloqueantes: true, resumo: 'ok', bloqueantes: [], sugestoes: [] }
+          }
+        },
+        obterDiff: async () => ({
+          texto: '+x', vazio: false, incompleto: false, motivosIncompleto: [], arquivos: ['a.ts'], identificacao: 'h'
+        }),
+        obterIdentificacao: async () => 'h'
+      })
+      await sessao.pedirRevisao({ tarefa: 'T', resumo_mudanca: 'R' })
+      expect(documentos.match(/^### .*$/gm)).toEqual(['### docs/adr/0003-x.md', '### docs/adr/0002-x.md'])
+      expect(documentos).toContain('Não incluídos por tamanho: docs/adr/0001-x.md.')
+    } finally {
+      rmSync(pasta, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('criarOrquestradorSessao: origem dos Vereditos', () => {
   it('envia aos Revisores os Vereditos do Cockpit, não o arquivo do projeto (ADR 0009)', async () => {
     const pasta = mkdtempSync(join(tmpdir(), 'cockpit-orq-vereditos-'))

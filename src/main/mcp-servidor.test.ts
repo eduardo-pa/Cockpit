@@ -29,6 +29,7 @@ describe('iniciarServidorMcpLocal', () => {
     const config = JSON.parse(readFileSync(servidor.caminhoConfig, 'utf8'))
     expect(config.mcpServers.cockpit).toEqual({
       type: 'http',
+      timeout: 24 * 60 * 60 * 1000,
       url: servidor.url,
       headers: { Authorization: `Bearer ${servidor.token}` }
     })
@@ -66,7 +67,7 @@ describe('iniciarServidorMcpLocal', () => {
 
     const lista = await postar(servidor.url, { jsonrpc: '2.0', id: 3, method: 'tools/list' }, servidor.token)
     const corpoLista = (await lista.json()) as { result: { tools: { name: string }[] } }
-    expect(corpoLista.result.tools.map((t) => t.name)).toEqual(['pedir_revisao'])
+    expect(corpoLista.result.tools.map((t) => t.name)).toEqual(['pedir_revisao', 'resultado_revisao'])
   })
 
   it('executa pedir_revisao assíncrona e valida parâmetros', async () => {
@@ -146,7 +147,7 @@ describe('iniciarServidorMcpLocal', () => {
 
     const lista = await postar(servidor.url, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, servidor.token)
     const corpoLista = (await lista.json()) as { result: { tools: { name: string }[] } }
-    expect(corpoLista.result.tools.map((t) => t.name)).toEqual(['pedir_revisao', 'verificar_commit'])
+    expect(corpoLista.result.tools.map((t) => t.name)).toEqual(['pedir_revisao', 'resultado_revisao', 'verificar_commit'])
 
     const chamada = await postar(
       servidor.url,
@@ -159,6 +160,42 @@ describe('iniciarServidorMcpLocal', () => {
       result: { content: [{ type: 'text', text: 'OK: conteúdo idêntico.' }] }
     })
     expect(aoVerificarCommit).toHaveBeenCalledTimes(1)
+  })
+
+  it('resultado_revisao recupera a resposta quando a conexão cai, sem iniciar outra Rodada', async () => {
+    let concluir = (_texto: string): void => {}
+    const aoPedirRevisao = vi
+      .fn<(entrada: unknown) => Promise<string>>()
+      .mockImplementationOnce(() => new Promise((r) => (concluir = r)))
+      .mockRejectedValueOnce(new Error('Já existe uma Rodada de revisão'))
+    servidor = await iniciarServidorMcpLocal({ aoPedirRevisao })
+    const { url, token } = servidor
+    const chamar = (nome: string, sinal?: AbortSignal): Promise<Response> =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: nome, arguments: { tarefa: 'T', resumo_mudanca: 'R' } }
+        }),
+        ...(sinal ? { signal: sinal } : {})
+      })
+    const texto = async (r: Response): Promise<string> =>
+      ((await r.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text
+
+    expect(await texto(await chamar('resultado_revisao'))).toContain('Nenhuma revisão')
+    const queda = new AbortController()
+    const perdida = chamar('pedir_revisao', queda.signal).catch(() => 'caiu')
+    await vi.waitFor(() => expect(aoPedirRevisao).toHaveBeenCalledTimes(1))
+    queda.abort()
+    expect(await perdida).toBe('caiu')
+
+    // Repetir o pedido durante a Rodada é recusado e não apaga o resultado dela.
+    expect(await texto(await chamar('pedir_revisao'))).toContain('Já existe uma Rodada')
+    const recuperada = chamar('resultado_revisao')
+    concluir('Acordo alcançado')
+    expect(await texto(await recuperada)).toBe('Acordo alcançado')
+    expect(await texto(await chamar('resultado_revisao'))).toBe('Acordo alcançado')
+    expect(aoPedirRevisao).toHaveBeenCalledTimes(2)
   })
 
   it('devolve erro JSON-RPC em método desconhecido e JSON inválido', async () => {

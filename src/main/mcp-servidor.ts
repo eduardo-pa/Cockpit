@@ -28,6 +28,8 @@ export interface ServidorMcpLocal {
 }
 
 const LIMITE_CORPO_BYTES = 1024 * 1024
+const LIMITE_CAMPO_CHARS = 20_000
+const ESPERA_MAXIMA_MS = 24 * 60 * 60 * 1000
 const VERSOES_PROTOCOLO_SUPORTADAS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const
 const VERSAO_PROTOCOLO_PADRAO = '2025-03-26'
 
@@ -120,6 +122,7 @@ function validarEntradaRevisao(args: unknown): EntradaPedirRevisao | undefined {
   if (!ehObjeto(args)) return undefined
   const tarefa = args['tarefa']
   const resumo = args['resumo_mudanca']
+  if (Object.values(args).some((v) => typeof v === 'string' && v.length > LIMITE_CAMPO_CHARS)) return undefined
   if (typeof tarefa !== 'string' || !tarefa.trim()) return undefined
   if (typeof resumo !== 'string' || !resumo.trim()) return undefined
   const critica = args['tarefa_critica']
@@ -142,6 +145,32 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
   const nomeServidor = opcoes.nomeServidor ?? 'cockpit'
   const token = randomBytes(32).toString('hex')
   const tokenBuffer = Buffer.from(token, 'utf8')
+  // A conexão pode cair durante a Rodada ou o Impasse; `resultado_revisao` devolve o que se perdeu.
+  let ultimaRevisao: Promise<string> | undefined
+  let revisando = false
+
+  const pedirRevisao = (entrada: EntradaPedirRevisao): Promise<string> => {
+    const pedido = opcoes.aoPedirRevisao(entrada)
+    // Um pedido repetido durante a Rodada é recusado e não pode apagar o resultado dela.
+    if (revisando) return pedido
+    revisando = true
+    ultimaRevisao = pedido
+    const liberar = (): void => void (revisando = false)
+    pedido.then(liberar, liberar)
+    return pedido
+  }
+
+  const responderFerramenta = async (res: ServerResponse, id: unknown, nome: string, acao: () => Promise<string>): Promise<void> => {
+    let result: Record<string, unknown>
+    try {
+      result = { content: [{ type: 'text', text: await acao() }] }
+    } catch (erro) {
+      const motivo = sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto
+      result = { isError: true, content: [{ type: 'text', text: `Falha ao executar ${nome}: ${motivo}` }] }
+    }
+    if (res.destroyed || res.writableEnded) return
+    responderJson(res, 200, { jsonrpc: '2.0', id, result })
+  }
 
   const processarMensagem = async (msg: unknown, res: ServerResponse): Promise<void> => {
     if (!ehObjeto(msg) || msg['jsonrpc'] !== '2.0' || typeof msg['method'] !== 'string') {
@@ -191,6 +220,12 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
             'Envia um pedido de revisão ao Cockpit para a tarefa atual (o diff real é calculado pelo Cockpit quando os Revisores estão ativos).',
           inputSchema: SCHEMA_PEDIR_REVISAO
         },
+        {
+          name: 'resultado_revisao',
+          description:
+            'Devolve o resultado do último `pedir_revisao` desta sessão, esperando se a Rodada ou o Impasse ainda não terminou. Use se a chamada caiu ou expirou antes da resposta. Não inicia outra Rodada.',
+          inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+        },
         ...(opcoes.aoVerificarCommit
           ? [
               {
@@ -217,25 +252,11 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
         return
       }
       if (params['name'] === 'verificar_commit' && opcoes.aoVerificarCommit) {
-        try {
-          const texto = await opcoes.aoVerificarCommit()
-          if (res.destroyed || res.writableEnded) return
-          responderJson(res, 200, {
-            jsonrpc: '2.0',
-            id,
-            result: { content: [{ type: 'text', text: texto }] }
-          })
-        } catch (erro) {
-          if (res.destroyed || res.writableEnded) return
-          responderJson(res, 200, {
-            jsonrpc: '2.0',
-            id,
-            result: {
-              isError: true,
-              content: [{ type: 'text', text: `Falha ao executar verificar_commit: ${sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto}` }]
-            }
-          })
-        }
+        await responderFerramenta(res, id, 'verificar_commit', opcoes.aoVerificarCommit)
+        return
+      }
+      if (params['name'] === 'resultado_revisao') {
+        await responderFerramenta(res, id, 'resultado_revisao', async () => ultimaRevisao ?? 'Nenhuma revisão foi pedida nesta sessão.')
         return
       }
       if (params['name'] !== 'pedir_revisao') {
@@ -251,27 +272,7 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
         )
         return
       }
-      try {
-        const texto = await opcoes.aoPedirRevisao(entrada)
-        if (res.destroyed || res.writableEnded) return
-        responderJson(res, 200, {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            content: [{ type: 'text', text: texto }]
-          }
-        })
-      } catch (erro) {
-        if (res.destroyed || res.writableEnded) return
-        responderJson(res, 200, {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            isError: true,
-            content: [{ type: 'text', text: `Falha ao executar pedir_revisao: ${sanitizarTexto(erro instanceof Error ? erro.message : String(erro)).texto}` }]
-          }
-        })
-      }
+      await responderFerramenta(res, id, 'pedir_revisao', () => pedirRevisao(entrada))
       return
     }
 
@@ -286,6 +287,12 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
     }
     if (req.method !== 'POST') {
       responderJson(res, 405, { error: 'Método não permitido.' })
+      return
+    }
+    // Uma página no navegador (DNS rebinding) manda `Origin` ou outro `Host`; o Claude Code não.
+    const porta = req.socket.localPort
+    if (req.headers.origin !== undefined || req.headers.host !== `127.0.0.1:${porta}`) {
+      responderJson(res, 403, { error: 'Origem não permitida.' })
       return
     }
     if (!tokenValido(req.headers['authorization'], tokenBuffer)) {
@@ -358,7 +365,9 @@ export async function iniciarServidorMcpLocal(opcoes: OpcoesServidorMcp): Promis
             [nomeServidor]: {
               type: 'http',
               url,
-              headers: { Authorization: `Bearer ${token}` }
+              headers: { Authorization: `Bearer ${token}` },
+              // A resposta só sai no fim da Rodada ou depois do Veredito; o padrão do Claude é 60 s.
+              timeout: ESPERA_MAXIMA_MS
             }
           }
         },

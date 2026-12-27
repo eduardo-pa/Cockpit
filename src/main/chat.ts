@@ -35,6 +35,8 @@ export function prepararChat(
   }
 
   const pendentes = new Set<string>()
+  // Ferramentas de um processo que morreu: reler o registro não pode trazê-las de volta.
+  const mortas = new Set<string>()
 
   const acompanhamento = acompanharSessao(
     pastaDoRegistro(homedir(), pastaProjeto),
@@ -92,8 +94,11 @@ export function prepararChat(
     cancelarTrocaSessao: (token) => acompanhamento.cancelarTrocaSessao(token),
     registrarTextoEnviado: (texto) => acompanhamento.registrarTextoEnviado(texto),
     sessaoAtual: () => acompanhamento.sessaoAtual(),
-    ferramentaPendente: () => pendentes.size > 0,
-    esquecerPendentes: () => pendentes.clear(),
+    ferramentaPendente: () => [...pendentes].some((id) => !mortas.has(id)),
+    esquecerPendentes: () => {
+      for (const id of pendentes) mortas.add(id)
+      pendentes.clear()
+    },
     encerrar
   }
 }

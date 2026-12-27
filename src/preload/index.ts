@@ -48,6 +48,9 @@ contextBridge.exposeInMainWorld('cockpit', {
     aoAtualizar: (cb: (tarefa: unknown) => void) => ouvir('revisao:atualizada', cb),
     enviarVeredito: (tarefaId: string, decisao: string, tipo: 'aprovar' | 'mudar') =>
       ipcRenderer.invoke('revisao:veredito', tarefaId, decisao, tipo),
+    encerrar: (tarefaId: string) => ipcRenderer.invoke('revisao:encerrar', tarefaId),
+    marcarCritica: (tarefaId: string) => ipcRenderer.invoke('revisao:marcar-critica', tarefaId),
+    aceitarIncompleto: (tarefaId: string) => ipcRenderer.invoke('revisao:aceitar-incompleto', tarefaId),
     verificarCommit: (tarefaId: string) => ipcRenderer.invoke('revisao:verificar-commit', tarefaId),
     manual: (titulo: string, resumo: string) => ipcRenderer.invoke('revisao:manual', titulo, resumo)
   },

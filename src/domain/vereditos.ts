@@ -15,11 +15,16 @@ export interface ContextoVeredito {
   idVeredito?: string
 }
 
+const LIMITE_VEREDITOS_CHARS = 12_000
+
 const CABECALHO_VEREDITOS = [
   '# Vereditos',
   '',
   'Decisões do humano que encerram Impasses. Valem como diretriz incontestável para todos os Agentes.'
 ].join('\n')
+
+/** O título vem do Construtor: em uma linha só, não consegue abrir seções próprias. */
+const tituloEmLinha = (titulo: string): string => titulo.replace(/\s+/g, ' ').trim().slice(0, 200)
 
 function marcadorVeredito(idVeredito: string): string {
   return `<!-- veredito:${idVeredito} -->`
@@ -35,7 +40,7 @@ export function formatarEntradaVeredito(ctx: ContextoVeredito): string {
   const etiquetaCritica = ctx.critica ? ' (Tarefa crítica)' : ''
   const linhas = [
     ...(ctx.idVeredito ? [marcadorVeredito(ctx.idVeredito)] : []),
-    `## ${data} — ${ctx.tarefa}${etiquetaCritica}`,
+    `## ${data} — ${tituloEmLinha(ctx.tarefa)}${etiquetaCritica}`,
     '',
     `- **Rodadas até o Impasse:** ${ctx.rodadas}`,
     `- **Registrado em:** ${ctx.criadoEm}`,
@@ -50,22 +55,32 @@ export function formatarEntradaVeredito(ctx: ContextoVeredito): string {
 export function formatarVereditosAnteriores(tarefas: Tarefa[]): string | undefined {
   const itens: { titulo: string; veredito: Veredito }[] = []
   for (const t of tarefas) {
-    const porRodada = t.rodadas.flatMap((r) => (r.veredito ? [r.veredito] : []))
+    // Uma aprovação cuja Rodada foi invalidada não vale para o código que veio depois.
+    const porRodada = t.rodadas.flatMap((r) => (r.veredito && !(r.status === 'invalidada' && r.veredito.tipo === 'aprovar') ? [r.veredito] : []))
     // Histórico antigo guarda o Veredito só na Tarefa.
-    const vereditos = porRodada.length === 0 && t.veredito ? [t.veredito] : porRodada
+    const vereditos = !t.rodadas.some((r) => r.veredito) && t.veredito ? [t.veredito] : porRodada
     for (const veredito of vereditos) itens.push({ titulo: t.titulo, veredito })
   }
   if (itens.length === 0) return undefined
-  return itens
+  const textos = itens
     .sort((a, b) => a.veredito.emitidoEm.localeCompare(b.veredito.emitidoEm))
     .map(({ titulo, veredito }) =>
       [
-        `### ${veredito.emitidoEm.slice(0, 10)} — ${titulo}`,
+        `### ${veredito.emitidoEm.slice(0, 10)}`,
+        // Citado: no prompt, só o que está fora de citação vem do humano.
+        `> Tarefa: ${tituloEmLinha(titulo)}`,
         ...(veredito.tipo ? [`Tipo: ${ROTULO_TIPO[veredito.tipo]}`] : []),
         veredito.decisao.trim()
       ].join('\n')
     )
-    .join('\n\n')
+  // Os mais novos têm prioridade: o prompt não pode crescer sem limite.
+  let primeiro = textos.length - 1
+  for (let soma = textos[primeiro]!.length; primeiro > 0; primeiro--) {
+    soma += textos[primeiro - 1]!.length
+    if (soma > LIMITE_VEREDITOS_CHARS) break
+  }
+  const aviso = primeiro > 0 ? [`(${primeiro} Veredito(s) mais antigo(s) omitido(s) por tamanho.)`] : []
+  return [...aviso, ...textos.slice(primeiro)].join('\n\n')
 }
 
 /**

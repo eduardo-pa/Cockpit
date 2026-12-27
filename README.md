@@ -69,10 +69,14 @@ Em **Limites → Desempenho dos Revisores**, compare chamadas concluídas, falha
 
 ## Revisão
 
-1. O Construtor muda o projeto e pede a revisão. O Cockpit calcula o diff pelo Git.
+1. O Construtor muda o projeto, prepara os arquivos com `git add` e pede a revisão. Sem nada preparado, o pedido dele é recusado; a revisão manual não exige isso. O Cockpit calcula o diff pelo Git.
 2. Cada Revisor aponta **Bloqueantes** (impedem o Acordo) e **Sugestões** (não impedem).
-3. Se a revisão for completa, o projeto permanecer igual e não houver Bloqueantes, há **Acordo**. Se os Bloqueantes persistirem por duas Rodadas concluídas, há **Impasse**.
+3. Se a revisão for completa, o projeto permanecer igual e não houver Bloqueantes, há **Acordo**. Se os Bloqueantes persistirem por duas Rodadas concluídas, há **Impasse**. Depois de um Veredito, a contagem recomeça.
 4. No Impasse, você emite o **Veredito**: **Aprovar o código atual** libera o commit; **Exigir mudanças** devolve a Tarefa ao Construtor. O Veredito fica em `docs/vereditos.md` do projeto e os Revisores o recebem a partir do banco do Cockpit ([ADR 0009](docs/adr/0009-veredito-com-tipo.md)).
+
+A Tarefa ativa continua depois de fechar o app, inclusive um Impasse. Você pode **encerrá-la** sem Acordo, **marcá-la como crítica** e, quando a única pendência for um diff incompleto, **aceitá-lo** depois de conferir o que ficou de fora ([ADR 0010](docs/adr/0010-aceite-de-diff-incompleto-e-tarefa-persistente.md)).
+
+Codex e Gemini rodam numa cópia temporária só com o que o Git não ignora, sem arquivos sensíveis nem instruções de agentes (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) e com as credenciais reconhecidas trocadas por `[REDIGIDO]`. Os Revisores também recebem o `AGENTS.md`, o `GLOSSARY.md` e os ADRs, até um limite de tamanho. Se os ADRs não couberem todos, vão os mais novos.
 
 Com o Claude como Construtor há chat e pedido de revisão pelo próprio Agente. Para os outros Construtores, use **Revisão manual do diff atual**. Você pode copiar o parecer para o terminal do Codex ou agy ou usar as orientações em uma nova Tarefa do Construtor local.
 

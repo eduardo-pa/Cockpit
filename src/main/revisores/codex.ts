@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -7,14 +8,16 @@ import {
   montarPromptRevisao,
   parsearParecerRevisor,
   parsearSaidaCodexJsonl,
+  PRAZO_REVISAO_MS,
   SCHEMA_PARECER_REVISOR,
   type EntradaRevisao,
   type OpcoesChamadaRevisor,
   type ParecerRevisor,
   type RevisorPort
 } from '../../domain/revisor'
-import { ambienteLimpo, ARGS_CODEX_ASSINATURA, resolverAgente, validarAssinatura } from '../assinaturas'
+import { ambienteRevisor, ARGS_CODEX_ASSINATURA, resolverAgente, validarAssinatura } from '../assinaturas'
 import type { ComandoResolvido } from '../resolver-executavel'
+import { copiarArquivosRevisaveis } from './git-diff'
 import { executarCli, type OpcoesExecucaoCli, type ResultadoExecucaoCli } from './executar-cli'
 
 export interface OpcoesAdaptadorCodex {
@@ -23,6 +26,7 @@ export interface OpcoesAdaptadorCodex {
   comandoResolvido?: ComandoResolvido
   executar?: (opcoes: OpcoesExecucaoCli) => Promise<ResultadoExecucaoCli>
   validar?: typeof validarAssinatura
+  copiar?: typeof copiarArquivosRevisaveis
 }
 
 /**
@@ -36,20 +40,24 @@ export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): R
   const esforco = opcoesAdaptador.esforco ?? 'medium'
   const rodar = opcoesAdaptador.executar ?? executarCli
   const validar = opcoesAdaptador.validar ?? validarAssinatura
+  const copiar = opcoesAdaptador.copiar ?? copiarArquivosRevisaveis
 
   return {
     nome: 'codex',
     async revisar(entrada: EntradaRevisao, opcoes: OpcoesChamadaRevisor): Promise<ParecerRevisor> {
       const comando = opcoesAdaptador.comandoResolvido ?? resolverAgente('codex', opcoes.pastaProjeto)
-      const env = ambienteLimpo()
+      const env = ambienteRevisor()
       const sinal = opcoes.sinal ? { sinal: opcoes.sinal } : {}
-      await validar({ agente: 'codex', comando, cwd: opcoes.pastaProjeto, env, executar: rodar, ...sinal })
+      await validar({ agente: 'codex', comando, cwd: tmpdir(), env, executar: rodar, ...sinal })
 
       const pastaTemp = mkdtempSync(join(tmpdir(), 'cockpit-codex-'))
       const caminhoSchema = join(pastaTemp, 'parecer-schema.json')
       try {
         writeFileSync(caminhoSchema, JSON.stringify(SCHEMA_PARECER_REVISOR, null, 2), 'utf8')
         const prompt = montarPromptRevisao(entrada)
+        // O CLI só enxerga uma cópia do que o Git não ignora: `.env` e afins ficam de fora.
+        const copia = join(pastaTemp, 'copia-projeto')
+        await copiar(opcoes.pastaProjeto, copia, opcoes.sinal)
 
         const resultado = await rodar({
           comando: comando.arquivo,
@@ -59,6 +67,7 @@ export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): R
             '--sandbox',
             'read-only',
             '--ephemeral',
+            '--skip-git-repo-check',
             '--ignore-user-config',
             ...(modelo ? ['-m', modelo] : []),
             ...ARGS_CODEX_ASSINATURA,
@@ -68,13 +77,13 @@ export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): R
             caminhoSchema,
             '--json',
             '-C',
-            opcoes.pastaProjeto,
+            copia,
             '-'
           ],
-          cwd: opcoes.pastaProjeto,
+          cwd: copia,
           env,
           stdin: prompt,
-          ...(opcoes.timeoutMs !== undefined ? { timeoutMs: opcoes.timeoutMs } : {}),
+          timeoutMs: opcoes.timeoutMs ?? PRAZO_REVISAO_MS,
           ...sinal
         })
 
@@ -91,7 +100,8 @@ export function criarRevisorCodex(opcoesAdaptador: OpcoesAdaptadorCodex = {}): R
         return parsearParecerRevisor('codex', texto, uso)
       } finally {
         try {
-          rmSync(pastaTemp, { recursive: true, force: true })
+          // Um processo recém-encerrado ainda segura a pasta por um instante no Windows.
+          await rm(pastaTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         } catch {
           // Melhor esforço ao limpar arquivo temporário.
         }

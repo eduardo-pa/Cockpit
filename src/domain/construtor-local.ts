@@ -29,6 +29,8 @@ export function validarDestinoLocal(valor: unknown): string {
 export function validarTextoLocal(texto: string): void {
   if (texto.length > LIMITE_ARQUIVO_LOCAL) throw new Error('Use um arquivo de até 10.000 caracteres.')
   if (/[\0\uFFFD\uD800-\uDFFF]/u.test(texto)) throw new Error('Use um arquivo de texto UTF-8 válido.')
+  // Controles bidirecionais e ESC fazem a prévia mostrar um código diferente do que será gravado.
+  if (/[\x1b\u202A-\u202E\u2066-\u2069]/u.test(texto)) throw new Error('O texto tem caracteres invisíveis de controle.')
   if (sanitizarTexto(texto).redigido || texto.includes(MARCA_REDIGIDO)) {
     throw new Error('Possível credencial no texto. Remova dados sensíveis antes de gerar a proposta.')
   }

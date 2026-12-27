@@ -5,6 +5,8 @@ import type { ExecucaoRevisor, Tarefa } from '../../domain/rodadas'
 import type { ConteudoArquivoProjeto } from '../../main/arquivos-projeto'
 import type { DiffProjeto } from '../../main/revisores/git-diff'
 import { Estatisticas, lerDiff, VisorDiff } from './CodigoInspecao'
+import { AcoesTarefa } from './AcoesTarefa'
+import { ROTULO_ESTADO } from './BarraLateral'
 import { Icone, SimboloAgente } from './Identidade'
 import { VisorArquivo } from './VisorArquivo'
 import './inspecao.css'
@@ -17,6 +19,8 @@ interface Props {
   aoFechar: () => void
   tarefa?: Tarefa
   aoVivo?: boolean
+  /** A Tarefa mostrada é a ativa: aceita decisões do humano. */
+  ativa?: boolean
   diff?: DiffProjeto
   erroDiff?: string
   aoAtualizarDiff: () => void
@@ -26,14 +30,6 @@ interface Props {
   ehGit?: boolean
   /** Largura em pixels; sem ela vale o clamp do CSS. */
   largura?: number
-}
-
-const ROTULO_ESTADO: Record<Tarefa['estado'], string> = {
-  em_andamento: 'Em andamento',
-  em_revisao: 'Em revisão',
-  acordo: 'Acordo',
-  impasse: 'Impasse',
-  erro_revisor: 'Atenção'
 }
 
 const ROTULO_STATUS_RODADA: Record<'em_andamento' | 'concluida' | 'falhou' | 'invalidada', string> = {
@@ -196,6 +192,7 @@ export function PreviaLateral({
   aoFechar,
   tarefa,
   aoVivo = false,
+  ativa = false,
   diff,
   erroDiff,
   aoAtualizarDiff,
@@ -271,6 +268,7 @@ export function PreviaLateral({
                     )}
                   </div>
                   <h3>{tarefa.titulo}</h3>
+                  {ativa && tarefa.estado === 'em_andamento' && <AcoesTarefa key={tarefa.id} tarefa={tarefa} />}
                   {resultadoCommit && <div className="ins-aviso" role="status">{resultadoCommit}</div>}
                 </div>
 

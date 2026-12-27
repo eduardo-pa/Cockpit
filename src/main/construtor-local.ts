@@ -57,10 +57,20 @@ function gravar(raiz: string, proposta: PropostaLocal): void {
       try {
         linkSync(temporario, alvo)
       } catch (erro) {
-        if ((erro as NodeJS.ErrnoException).code === 'EEXIST') {
+        let causa = erro as NodeJS.ErrnoException
+        // exFAT, FAT32 e alguns compartilhamentos não têm hard link: cria exigindo que não exista.
+        if (causa.code !== 'EEXIST') {
+          try {
+            writeFileSync(alvo, conteudo, { flag: 'wx', flush: true })
+            return
+          } catch (segundo) {
+            causa = segundo as NodeJS.ErrnoException
+          }
+        }
+        if (causa.code === 'EEXIST') {
           throw new Error('O arquivo mudou desde a leitura. Descarte esta proposta e gere outra.')
         }
-        throw erro
+        throw causa
       }
     } else {
       renameSync(temporario, alvo)

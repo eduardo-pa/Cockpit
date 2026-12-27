@@ -6,7 +6,7 @@ import { PAPEIS_PADRAO, type Papeis } from '../domain/papeis'
 import type { NomeAgente, ParecerRevisor, RevisorPort } from '../domain/revisor'
 import { OrquestradorRodadas, type DiffCalculado, type Tarefa, type TipoVeredito, type Veredito } from '../domain/rodadas'
 import { acrescentarVeredito } from '../domain/vereditos'
-import { lerArquivoProjeto } from './arquivos-projeto'
+import { lerArquivoProjeto, listarEntradaPasta } from './arquivos-projeto'
 import type { EntradaPedirRevisao } from './mcp-servidor'
 import { criarRevisorAgy } from './revisores/agy'
 import { criarRevisorClaude } from './revisores/claude'
@@ -26,15 +26,20 @@ export interface OpcoesOrquestradorSessao {
   limiteRodadas?: number
   /** Vereditos anteriores guardados pelo Cockpit; nunca vêm de um arquivo do projeto (ADR 0009). */
   lerVereditos?: () => string | undefined
+  /** Tarefa ativa salva antes de o app ou a sessão reiniciar. */
+  tarefaInicial?: Tarefa
   aoAtualizar?: (tarefa: Tarefa) => void
   aoRegistrarParecer?: (tarefa: Tarefa, rodada: number, parecer: ParecerRevisor) => void
 }
 
 export interface OrquestradorSessao {
-  pedirRevisao(entrada: EntradaPedirRevisao): Promise<string>
+  pedirRevisao(entrada: EntradaPedirRevisao, exigirIndice?: boolean): Promise<string>
   verificarCommit(tarefaId?: string): Promise<string>
   obterTarefaAtiva(): Tarefa | undefined
   responderVeredito(tarefaId: string, decisao: string, tipo: TipoVeredito): Promise<{ ok: boolean; motivo?: string }>
+  encerrarTarefa(tarefaId: string): Promise<{ ok: boolean; motivo?: string }>
+  marcarCritica(tarefaId: string): Promise<{ ok: boolean; motivo?: string }>
+  aceitarDiffIncompleto(tarefaId: string): Promise<{ ok: boolean; motivo?: string }>
   /** Há pedido de revisão em andamento (inclui Impasse aguardando Veredito). */
   ocupado(): boolean
   encerrar(): void
@@ -72,6 +77,37 @@ function lerOpcional(pastaProjeto: string, relativo: string): string | undefined
     if (codigo === 'ENOENT') return undefined
     throw erro
   }
+}
+
+/** Cabe no contexto do Agente local junto com o diff. */
+const LIMITE_DOCUMENTOS_CHARS = 16_000
+
+function lerDocumentos(pastaProjeto: string): string | undefined {
+  let adrs: string[] = []
+  try {
+    adrs = listarEntradaPasta(pastaProjeto, 'docs/adr')
+      .filter((e) => !e.diretorio && e.nome.endsWith('.md'))
+      .map((e) => e.caminho)
+  } catch (erro) {
+    if ((erro as NodeJS.ErrnoException).code !== 'ENOENT') throw erro
+  }
+  const partes: string[] = []
+  const fora: string[] = []
+  let saldo = LIMITE_DOCUMENTOS_CHARS
+  // Do mais novo ao mais antigo: se não couberem todos, valem as decisões mais recentes.
+  for (const caminho of ['GLOSSARY.md', ...adrs.sort().reverse()]) {
+    const conteudo = lerOpcional(pastaProjeto, caminho)
+    if (conteudo === undefined) continue
+    const parte = `### ${caminho}\n${conteudo.trim()}`
+    if (parte.length > saldo) {
+      fora.push(caminho)
+      continue
+    }
+    saldo -= parte.length
+    partes.push(parte)
+  }
+  if (fora.length > 0) partes.push(`Não incluídos por tamanho: ${fora.join(', ')}.`)
+  return partes.length > 0 ? partes.join('\n\n') : undefined
 }
 
 type Registro = { registroEsperado: string; registroAnterior: string }
@@ -140,6 +176,8 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
     obterIdentificacao: () => obterIdentificacao(controlador.signal),
     lerAgentsMd: async () => lerOpcional(opcoes.pastaProjeto, 'AGENTS.md'),
     lerVereditos: async () => opcoes.lerVereditos?.(),
+    lerDocumentos: async () => lerDocumentos(opcoes.pastaProjeto),
+    ...(opcoes.tarefaInicial ? { tarefaInicial: opcoes.tarefaInicial } : {}),
     lerRegistroVereditos: async () => lerOpcional(opcoes.pastaProjeto, 'docs/vereditos.md'),
     aguardarVeredito: (tarefa) =>
       new Promise<VereditoEmitido & Registro>((resolve, reject) => {
@@ -162,14 +200,40 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
     }
   })
 
+  if (orquestrador.obterTarefaAtiva()?.estado === 'impasse') {
+    pedidosEmCurso++
+    void orquestrador
+      .retomarImpasse()
+      .catch(() => {
+        // Sessão encerrada antes do Veredito: o Impasse continua salvo.
+      })
+      .finally(() => {
+        pedidosEmCurso--
+      })
+  }
+
+  const daTarefaAtiva = async (
+    tarefaId: string,
+    acao: () => Promise<{ ok: boolean; motivo?: string } | boolean>
+  ): Promise<{ ok: boolean; motivo?: string }> => {
+    if (orquestrador.obterTarefaAtiva()?.id !== tarefaId) return { ok: false, motivo: 'Esta Tarefa não está ativa.' }
+    const res = await acao()
+    if (typeof res !== 'boolean') return res
+    return res ? { ok: true } : { ok: false, motivo: 'Não é possível agora: há uma Rodada em andamento ou a Tarefa já terminou.' }
+  }
+
   return {
-    async pedirRevisao(entrada) {
+    encerrarTarefa: (id) => daTarefaAtiva(id, () => orquestrador.encerrarTarefa()),
+    marcarCritica: (id) => daTarefaAtiva(id, () => orquestrador.marcarCritica()),
+    aceitarDiffIncompleto: (id) => daTarefaAtiva(id, () => orquestrador.aceitarDiffIncompleto()),
+    async pedirRevisao(entrada, exigirIndice = false) {
       const critica = papeis.sempreAmbos ? true : entrada.tarefa_critica
       pedidosEmCurso++
       try {
         const res = await orquestrador.pedirRevisao({
           tarefa: entrada.tarefa,
           resumoMudanca: entrada.resumo_mudanca,
+          exigirIndice,
           ...(critica !== undefined ? { tarefaCritica: critica } : {}),
           ...(entrada.argumentos_construtor !== undefined ? { argumentosConstrutor: entrada.argumentos_construtor } : {})
         })
@@ -190,7 +254,8 @@ export function criarOrquestradorSessao(opcoes: OpcoesOrquestradorSessao): Orque
           ativa.identificacaoAcordo !== tarefa.identificacaoAcordo) {
         return `Sem Acordo vigente. ${LIMITE_GARANTIA_COMMIT}`
       }
-      if (captura.impedimentoCommit || captura.incompleto || captura.vazio) {
+      const aceito = !!tarefa.rodadas.at(-1)?.aceite && !captura.naoConferivel
+      if (captura.impedimentoCommit || (captura.incompleto && !aceito) || captura.vazio) {
         return `DIVERGENTE: ${captura.impedimentoCommit ?? 'Revisão incompleta ou vazia.'} ${LIMITE_GARANTIA_COMMIT}`
       }
       const ultimaRodada = tarefa.rodadas.at(-1)?.numero ?? tarefa.rodadas.length

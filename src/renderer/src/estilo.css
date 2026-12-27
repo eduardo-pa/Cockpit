@@ -367,3 +367,6 @@ button:focus-visible, select:focus-visible, input:focus-visible, [role='separato
 .status-item { display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; font-size: 11.5px; border-radius: 0; white-space: nowrap; }
 button.status-item:hover:not(:disabled) { background: var(--painel-2); color: var(--texto); }
 .status-item[aria-pressed='true'] { color: var(--acento); }
+
+.acoes-tarefa { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.acoes-tarefa p { flex-basis: 100%; margin: 0; }

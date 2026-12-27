@@ -4,7 +4,7 @@ import { StringDecoder } from 'node:string_decoder'
 
 /** Pasta onde o Claude Code grava as sessões de um projeto: `E:\GQD` → `~/.claude/projects/E--GQD`. */
 export function pastaDoRegistro(home: string, pastaProjeto: string): string {
-  return join(home, '.claude', 'projects', pastaProjeto.replace(/[^a-zA-Z0-9]/g, '-'))
+  return join(home, '.claude', 'projects', pastaProjeto.replace(/(?<!:)[\\/]+$/, '').replace(/[^a-zA-Z0-9]/g, '-'))
 }
 
 /** Separa linhas completas de um pedaço lido, guardando a linha incompleta para a próxima leitura. */
@@ -78,7 +78,7 @@ function inspecionarCandidato(
   caminho: string,
   pastaProjetoNorm: string | undefined,
   textosRegistrados: Set<string>
-): { pertenceAoProjeto: boolean; confirmado: boolean } {
+): { pertenceAoProjeto: boolean; confirmado: boolean; nasceuDeClear?: boolean } {
   let fd: number | undefined
   try {
     const st = statSync(caminho)
@@ -96,6 +96,7 @@ function inspecionarCandidato(
     let viuCwd = false
     let cwdOk = !pastaProjetoNorm
     let confirmado = false
+    let nasceuDeClear = false
 
     for (const linha of texto.split('\n')) {
       if (!linha.trim()) continue
@@ -118,13 +119,14 @@ function inspecionarCandidato(
         // O marcador `/clear` é genérico (qualquer sessão paralela o tem): não prova identidade.
         // Só o eco inequívoco do texto que o humano enviou confirma a sessão.
         const aparado = extrairTextoUsuario(msg['content']).trim()
+        if (aparado.includes('<command-name>/clear</command-name>')) nasceuDeClear = true
         if (aparado && textosRegistrados.has(aparado)) {
           confirmado = true
         }
       }
     }
 
-    return { pertenceAoProjeto: !pastaProjetoNorm || (viuCwd && cwdOk), confirmado }
+    return { pertenceAoProjeto: !pastaProjetoNorm || (viuCwd && cwdOk), confirmado, nasceuDeClear }
   } catch {
     return { pertenceAoProjeto: false, confirmado: false }
   } finally {
@@ -182,6 +184,9 @@ export function acompanharSessao(
   let observador: FSWatcher | undefined
   let contadorToken = 0
   let troca: TrocaPendente | undefined
+  /** Conversas abertas por `/clear` no terminal, oferecidas ao humano. */
+  const avulsas = new Map<string, string>() // id -> caminho
+  let conhecidos: Set<string> | undefined
 
   const listarJsonl = (): string[] => {
     try {
@@ -264,6 +269,7 @@ export function acompanharSessao(
     arquivo = caminho
     idAtual = basename(caminho, '.jsonl')
     troca = undefined
+    avulsas.clear()
     recomecar()
   }
 
@@ -318,8 +324,33 @@ export function acompanharSessao(
     }
   }
 
+  // O Cockpit não vê o que é digitado no terminal; o registro novo começa com o comando.
+  const procurarClearNoTerminal = (): void => {
+    const atuais = listarJsonl()
+    if (!conhecidos) {
+      conhecidos = new Set(atuais)
+      return
+    }
+    if (troca) return
+    let mudou = false
+    for (const caminho of atuais) {
+      if (conhecidos.has(caminho) || caminho === arquivo) continue
+      const inspecao = inspecionarCandidato(caminho, pastaProjetoNorm, new Set())
+      // Arquivo ainda sem cabeçalho completo: olha de novo na próxima varredura.
+      if (!inspecao.pertenceAoProjeto || !inspecao.nasceuDeClear) continue
+      conhecidos.add(caminho)
+      avulsas.set(basename(caminho, '.jsonl'), caminho)
+      mudou = true
+    }
+    if (mudou) cb.aoSessaoAmbigua?.(candidatosAvulsos())
+  }
+
+  const candidatosAvulsos = (): CandidatoSessao[] =>
+    [...avulsas.keys()].map((id) => ({ id, criadoEm: new Date().toISOString(), confirmado: false }))
+
   const verificar = (): void => {
     if (parado) return
+    procurarClearNoTerminal()
     avaliarTroca()
     ler()
   }
@@ -347,12 +378,14 @@ export function acompanharSessao(
     verificar()
   }, intervaloMs)
   observar()
+  procurarClearNoTerminal()
 
   return {
     reenviar() {
       recomecar()
       ler()
       if (troca?.candidatosNotificados) cb.aoSessaoAmbigua?.(troca.candidatosNotificados)
+      else if (avulsas.size > 0) cb.aoSessaoAmbigua?.(candidatosAvulsos())
     },
     prepararTrocaSessao(): TokenTrocaSessao {
       const tokenId = ++contadorToken
@@ -383,7 +416,7 @@ export function acompanharSessao(
       }
     },
     escolherSessao(id: string): boolean {
-      const caminho = troca?.candidatosAtuais.get(id)
+      const caminho = troca?.candidatosAtuais.get(id) ?? avulsas.get(id)
       if (!caminho) return false
       adotarArquivo(caminho)
       ler()

@@ -370,6 +370,26 @@ describe('OrquestradorRodadas', () => {
     expect(r2.tarefa.titulo).toBe('Título original')
     expect(r2.tarefa.rodadas).toHaveLength(2)
     expect(secundario.revisar).toHaveBeenCalledTimes(1)
+    // Os Revisores julgam o pedido atual, sem perder de vista a Tarefa que segue aberta.
+    expect(vi.mocked(principal.revisar).mock.calls[0]![0].tarefa).toBe('Título original')
+    for (const chamada of [vi.mocked(principal.revisar).mock.calls[1]!, vi.mocked(secundario.revisar).mock.calls[0]!]) {
+      expect(chamada[0].tarefa).toBe('Pedido atual: Título alterado\nTarefa aberta, ainda sem Acordo: Título original')
+    }
+  })
+
+  it('com outro título, avisa que a Tarefa anterior segue aberta só até o Acordo', async () => {
+    const { portas, principal } = criarPortas()
+    vi.mocked(principal.revisar)
+      .mockResolvedValueOnce(parecerBloqueante('agy', 'P1'))
+      .mockResolvedValueOnce(parecerBloqueante('agy', 'P2'))
+    const orq = new OrquestradorRodadas({ ...portas, limiteRodadas: 3 })
+    const r1 = await orq.pedirRevisao({ tarefa: 'Título original', resumoMudanca: 'R1' })
+    const r2 = await orq.pedirRevisao({ tarefa: 'Título alterado', resumoMudanca: 'R2' })
+    const r3 = await orq.pedirRevisao({ tarefa: 'Título alterado', resumoMudanca: 'R3' })
+    expect(r1.textoConstrutor).not.toContain('segue aberta')
+    expect(r2.textoConstrutor).toContain('A Tarefa "Título original" segue aberta')
+    expect(r3.tarefa.estado).toBe('acordo')
+    expect(r3.textoConstrutor).not.toContain('segue aberta')
   })
 
   it('não conta Rodada com falha de Revisor para o limite de Impasse', async () => {
@@ -475,7 +495,35 @@ describe('OrquestradorRodadas', () => {
   })
 })
 
+describe('índice vazio', () => {
+  it('recusa o pedido do Construtor sem gastar Rodada, mas deixa o humano revisar', async () => {
+    const { portas, principal } = criarPortas()
+    const diff = await portas.obterDiff()
+    portas.obterDiff = async () => ({ ...diff, indiceVazio: true })
+    const orq = new OrquestradorRodadas(portas)
+    const recusa = await orq.pedirRevisao({ tarefa: 'T', resumoMudanca: 'R', exigirIndice: true })
+    expect(recusa.textoConstrutor).toContain('Nenhuma Rodada foi iniciada')
+    expect(principal.revisar).not.toHaveBeenCalled()
+    expect(orq.obterTarefaAtiva()).toBeUndefined()
+    expect((await orq.pedirRevisao({ tarefa: 'T', resumoMudanca: 'R' })).tarefa.estado).toBe('acordo')
+  })
+})
+
 describe('Veredito que exige mudanças', () => {
+  it('recomeça a contagem: um Bloqueante novo não vira Impasse na primeira Rodada seguinte', async () => {
+    const { portas, principal } = criarPortas({
+      aguardarVeredito: vi.fn(async () => ({ tipo: 'mudar' as const, decisao: 'Trate o erro', emitidoEm: '2026-12-24T00:00:00Z' }))
+    })
+    vi.mocked(principal.revisar).mockResolvedValue(parecerBloqueante('agy', 'P'))
+    const orq = new OrquestradorRodadas(portas)
+    const pedido = { tarefa: 'T', resumoMudanca: 'R' }
+    const chamadas = async (): Promise<number> => {
+      await orq.pedirRevisao(pedido)
+      return vi.mocked(portas.aguardarVeredito).mock.calls.length
+    }
+    expect([await chamadas(), await chamadas(), await chamadas(), await chamadas()]).toEqual([0, 1, 1, 2])
+  })
+
   it('não libera o código, guarda o Veredito na Rodada e volta ao Impasse se os Bloqueantes persistirem', async () => {
     const { portas, principal } = criarPortas({
       limiteRodadas: 1,

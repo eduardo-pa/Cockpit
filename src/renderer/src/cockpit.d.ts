@@ -55,6 +55,9 @@ declare global {
         aoAtualizar(cb: (tarefa: Tarefa) => void): Cancelar
         enviarVeredito(tarefaId: string, decisao: string, tipo: TipoVeredito): Promise<{ ok: boolean; motivo?: string }>
         verificarCommit(tarefaId: string): Promise<string>
+        encerrar(tarefaId: string): Promise<{ ok: boolean; motivo?: string }>
+        marcarCritica(tarefaId: string): Promise<{ ok: boolean; motivo?: string }>
+        aceitarIncompleto(tarefaId: string): Promise<{ ok: boolean; motivo?: string }>
         manual(titulo: string, resumo: string): Promise<{ ok: boolean; texto?: string; motivo?: string }>
       }
       papeis: {

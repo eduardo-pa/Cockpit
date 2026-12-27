@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sanitizarTexto } from '../../domain/protecao-credenciais'
@@ -6,13 +7,14 @@ import {
   montarPromptRevisao,
   parsearParecerRevisor,
   parsearSaidaClaudeJson,
+  PRAZO_REVISAO_MS,
   SCHEMA_PARECER_REVISOR,
   type EntradaRevisao,
   type OpcoesChamadaRevisor,
   type ParecerRevisor,
   type RevisorPort
 } from '../../domain/revisor'
-import { ambienteLimpo, ARGS_CLAUDE_SEM_SETTINGS, resolverAgente, validarAssinatura } from '../assinaturas'
+import { ambienteRevisor, ARGS_CLAUDE_SEM_SETTINGS, resolverAgente, validarAssinatura } from '../assinaturas'
 import type { ComandoResolvido } from '../resolver-executavel'
 import { executarCli, type OpcoesExecucaoCli, type ResultadoExecucaoCli } from './executar-cli'
 
@@ -34,7 +36,7 @@ export function criarRevisorClaude(opcoesAdaptador: OpcoesAdaptadorClaude = {}):
     nome: 'claude',
     async revisar(entrada: EntradaRevisao, opcoes: OpcoesChamadaRevisor): Promise<ParecerRevisor> {
       const comando = opcoesAdaptador.comandoResolvido ?? resolverAgente('claude', opcoes.pastaProjeto)
-      const env = ambienteLimpo()
+      const env = ambienteRevisor()
       const pastaTemp = mkdtempSync(join(tmpdir(), 'cockpit-claude-'))
       try {
         const sinal = opcoes.sinal ? { sinal: opcoes.sinal } : {}
@@ -58,7 +60,7 @@ export function criarRevisorClaude(opcoesAdaptador: OpcoesAdaptadorClaude = {}):
           cwd: pastaTemp,
           env,
           stdin: montarPromptRevisao(entrada),
-          ...(opcoes.timeoutMs !== undefined ? { timeoutMs: opcoes.timeoutMs } : {}),
+          timeoutMs: opcoes.timeoutMs ?? PRAZO_REVISAO_MS,
           ...sinal
         })
 
@@ -71,7 +73,8 @@ export function criarRevisorClaude(opcoesAdaptador: OpcoesAdaptadorClaude = {}):
         return parsearParecerRevisor('claude', texto, uso)
       } finally {
         try {
-          rmSync(pastaTemp, { recursive: true, force: true })
+          // Um processo recém-encerrado ainda segura a pasta por um instante no Windows.
+          await rm(pastaTemp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         } catch {
           // Melhor esforço ao limpar pasta temporária.
         }

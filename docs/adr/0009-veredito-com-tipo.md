@@ -9,7 +9,7 @@ Todo Veredito liberava o commit do código revisado, mesmo quando o texto pedia 
 No Impasse o humano escolhe um de dois Vereditos:
 
 - **Aprovar o código atual**: há Acordo sobre o que foi revisado, se nada mudou durante a espera.
-- **Exigir mudanças**: não há Acordo. A Tarefa volta ao Construtor, que corrige e pede nova Rodada. Se os Bloqueantes persistirem, há novo Impasse.
+- **Exigir mudanças**: não há Acordo. A Tarefa volta ao Construtor, que corrige e pede nova Rodada. A contagem de Rodadas recomeça depois do Veredito: se os Bloqueantes persistirem pelo mesmo limite de Rodadas, há novo Impasse.
 
 Os Revisores passam a receber os Vereditos guardados pelo Cockpit no SQLite. `docs/vereditos.md` continua sendo gravado, como registro legível no projeto.
 
