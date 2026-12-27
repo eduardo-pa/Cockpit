@@ -1,7 +1,9 @@
 {
   "name": "cockpit",
-  "version": "1.1.1",
-  "author": { "name": "Eduardo Pereira" },
+  "version": "1.2.0",
+  "author": {
+    "name": "Eduardo Pereira"
+  },
   "private": true,
   "description": "Cockpit para Windows com Claude Code, Codex, Gemini e Agente local em Rodadas de revisão de código",
   "main": "./out/main/index.js",
@@ -41,6 +43,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/xterm": "^6.0.0",
+    "electron-updater": "^6.8.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

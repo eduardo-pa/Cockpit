@@ -1,5 +1,6 @@
 import { sanitizarTexto } from '../domain/protecao-credenciais'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { autoUpdater } from 'electron-updater'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -10,6 +11,7 @@ import { formatarVereditosAnteriores } from '../domain/vereditos'
 import { construirPromptConstrutor } from '../domain/prompt-construtor'
 import { lerArquivoProjeto, listarEntradaPasta } from './arquivos-projeto'
 import { prepararAgente } from './assinaturas'
+import { atualizarAoAbrir } from './atualizador'
 import { listarComandos } from './catalogo-comandos'
 import { prepararChat, type ChatSessao } from './chat'
 import { criarConstrutorLocal } from './construtor-local'
@@ -21,6 +23,7 @@ import { pastaDoRegistro } from './registro-sessao'
 import { abrirRepositorioSqlite, registrarConsumoParecer, type RepositorioCockpit } from './repositorio'
 import { inicializarGit, obterDiffProjeto, obterInfoProjeto } from './revisores/git-diff'
 import { listarModelosLocais } from './revisores/local'
+import { abrirTelaAtualizacao, perguntarNovaTentativa } from './tela-atualizacao'
 import { prepararTerminalClaude, type TerminalClaude } from './terminal'
 import { validarPastaProjeto } from './validar-pasta'
 
@@ -40,6 +43,8 @@ let repositorio: RepositorioCockpit | undefined
 let sessaoAtiva: SessaoAtiva | undefined
 let trocandoPapeis = false
 let geracaoSessao = 0
+/** Falso só enquanto a tela de atualização é a única janela: fechá-la abre o Cockpit na versão atual. */
+let sairAoFecharTudo = false
 let timerConsumo: ReturnType<typeof setTimeout> | undefined
 
 function cancelarDebounceConsumo(): void {
@@ -527,6 +532,8 @@ async function criarJanela(): Promise<void> {
     }
   })
 
+  sairAoFecharTudo = true
+
   const web = janela.webContents
   const arquivoIndex = join(__dirname, '../renderer/index.html')
   const urlDev = urlRendererDev(process.env, app.isPackaged)
@@ -576,13 +583,25 @@ app.on('second-instance', () => {
   janela?.focus()
 })
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!instanciaUnica) {
     app.quit()
     return
   }
   // O menu padrão fecha (Ctrl+W) e recarrega (Ctrl+R) a janela por acidente. Em desenvolvimento ele fica.
   if (app.isPackaged) Menu.setApplicationMenu(null)
+  if (app.isPackaged) {
+    const instalando = await atualizarAoAbrir({
+      atualizador: autoUpdater,
+      marcador: join(app.getPath('userData'), 'atualizacao-tentada.txt'),
+      abrirTela: abrirTelaAtualizacao,
+      tentarDeNovo: perguntarNovaTentativa
+    })
+    if (instalando) {
+      sairAoFecharTudo = true
+      return
+    }
+  }
   void criarJanela().catch((erro) => {
     dialog.showErrorBox('Cockpit', `Falha ao iniciar o Cockpit:\n${erro instanceof Error ? erro.message : String(erro)}`)
     encerrarTudo()
@@ -594,5 +613,5 @@ app.on('before-quit', encerramento.aoAntesDeSair)
 
 // A liberação acontece no before-quit, disparado por este quit.
 app.on('window-all-closed', () => {
-  app.quit()
+  if (sairAoFecharTudo) app.quit()
 })

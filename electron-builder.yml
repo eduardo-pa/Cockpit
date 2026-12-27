@@ -9,7 +9,11 @@ asarUnpack:
   - node_modules/@lydell/node-pty-win32-x64/**/*
 electronDist: node_modules/electron/dist
 npmRebuild: false
-publish: null
+# Gera o latest.yml e diz ao app onde procurar versões novas. O envio é do workflow Publicar.
+publish:
+  provider: github
+  owner: eduardo-pa
+  repo: Cockpit
 win:
   signExecutable: false
 nsis:

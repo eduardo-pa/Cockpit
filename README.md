@@ -2,7 +2,7 @@
 
 O Cockpit reúne Claude Code, Codex, Gemini e um Agente local opcional na mesma Tarefa. Você acompanha o trabalho do **Construtor**, inspeciona o diff e lê os pareceres dos **Revisores** à medida que chegam. Se houver Impasse, você decide.
 
-**[Versão publicada 1.0.0 para Windows x64](https://github.com/eduardo-pa/Cockpit/releases/tag/v1.0.0)**. A versão 1.1.1 deste código inclui o Construtor local nativo, a reserva explícita e a comparação de Revisores. Para gerar o novo instalador, consulte [Desenvolvimento](#desenvolvimento).
+**[Versão publicada 1.0.0 para Windows x64](https://github.com/eduardo-pa/Cockpit/releases/tag/v1.0.0)**. A versão 1.2.0 deste código inclui a atualização automática, o Construtor local nativo, a reserva explícita e a comparação de Revisores. Para gerar o novo instalador, consulte [Desenvolvimento](#desenvolvimento).
 
 ## Antes de instalar
 
@@ -25,6 +25,8 @@ O Cockpit reúne Claude Code, Codex, Gemini e um Agente local opcional na mesma 
 
 2. Execute o instalador. A instalação é só para o seu usuário, sem administrador. O instalador **não é assinado** e o SmartScreen pode avisar. Só prossiga se confiar na origem.
 3. Abra o Cockpit pelo menu Iniciar e escolha a pasta do projeto.
+
+A partir da 1.2.0, o Cockpit procura uma versão nova no GitHub ao abrir. Se houver, baixa, instala e reabre sozinho. Feche a janela de progresso para continuar na versão atual ([ADR 0011](docs/adr/0011-atualizacao-ao-abrir.md)). Quem tem uma versão anterior precisa instalar a 1.2.0 uma vez.
 
 ### Antes da primeira Tarefa
 
@@ -91,7 +93,7 @@ Os termos estão no [glossário](GLOSSARY.md).
 - Diffs e arquivos grandes têm limites de tamanho. O visor mostra os primeiros 512 KiB de um arquivo, e a busca vale só para o arquivo aberto.
 - A aba **Limites** soma tokens informados ou estimados. Confira saldo, cota e cobrança no site do provedor.
 - Revisores remotos consomem cota do provedor.
-- Não há atualização automática.
+- A atualização automática baixa o instalador inteiro (cerca de 110 MB) e só acontece ao abrir o Cockpit.
 - Desinstalar preserva o histórico e os Papéis em `%APPDATA%`. A pasta de instalação é apagada inteira.
 - Feche todas as janelas do Cockpit antes de instalar ou desinstalar.
 
@@ -110,6 +112,13 @@ npm.cmd run verificar:pacote  # confere o pacote e mostra o SHA256
 ```
 
 `verificar:pacote` inspeciona os arquivos sem executar o aplicativo ou o instalador. O guia abaixo descreve como testar a instalação.
+
+Para publicar uma versão, com o `master` atualizado, rode os comandos abaixo. O primeiro muda o `package.json` e cria o commit e a tag. O GitHub Actions testa, gera o instalador e cria um rascunho em [Releases](https://github.com/eduardo-pa/Cockpit/releases). Os Cockpits instalados só recebem a versão depois que você publicar o rascunho.
+
+```powershell
+npm.cmd version patch         # ou minor, major
+git push origin master --follow-tags
+```
 
 - [Guia de testes](docs/TESTES.md)
 - [Plano de construção](docs/PLANO.md)

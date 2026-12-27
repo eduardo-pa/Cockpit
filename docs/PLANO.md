@@ -1,8 +1,8 @@
 # Plano de construção — Cockpit v1
 
-**Versão 1.1.1 para Windows x64 em validação.** A sequência abaixo registra o plano de construção. Consulte o [guia de testes](TESTES.md), os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md), a [reserva](adr/0007-construtor-local-e-reserva.md) e o [Construtor local nativo](adr/0008-construtor-local-nativo.md).
+**Versão 1.2.0 para Windows x64 em validação.** A sequência abaixo registra o plano de construção. Consulte o [guia de testes](TESTES.md), os [Papéis por projeto](adr/0005-papeis-configuraveis-por-projeto.md), a [reserva](adr/0007-construtor-local-e-reserva.md) e o [Construtor local nativo](adr/0008-construtor-local-nativo.md).
 
-A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 a 14 cobrem a versão 1.1.0. A etapa 15 registra a mudança na 1.1.1.
+A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 a 14 cobrem a versão 1.1.0. A etapa 15 registra a mudança na 1.1.1 e a etapa 16, a atualização automática da 1.2.0.
 
 ## Etapa 0 — Pré-requisitos
 
@@ -123,3 +123,9 @@ A etapa 9 registra a validação do Revisor local com o LM Studio. As etapas 11 
 - O humano escolhe o arquivo, pede uma proposta e confere o conteúdo antes de aplicar. A revisão continua manual. Veja o [roteiro de teste](TESTES.md#construtor-local-experimental).
 - Em 23/12/2026, o Qwen 2.5 Coder 14B corrigiu uma soma, criou uma página HTML e alterou o título em uma pasta temporária. No Electron com o conteúdo empacotado e SQLite temporário, o pedido “faz uma landing page” consumiu 135 tokens de entrada e 448 de saída. A prévia não criou arquivos. Após aplicar, o arquivo coincidiu com a prévia e apareceu na árvore.
 - Falta validar a instalação do novo pacote antes de publicar.
+
+## Etapa 16 — Atualização automática na versão 1.2.0
+
+- O Cockpit procura, baixa e instala a versão nova ao abrir ([ADR 0011](adr/0011-atualizacao-ao-abrir.md)). O workflow `publicar.yml` gera o rascunho da versão a partir da tag.
+- Em 26/12/2026, um pacote de teste com identidade própria e um servidor local foi da 9.0.0 para a 9.0.1 e reabriu em cerca de 11 s. A instalação manual com o app aberto continua recusada.
+- Falta validar o workflow e uma atualização real pelo GitHub.

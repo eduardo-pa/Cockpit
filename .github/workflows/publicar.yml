@@ -1,0 +1,41 @@
+name: Publicar
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Conferir se a tag bate com o package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      # O empacotador usa o binário local, que o npm pode não baixar sozinho.
+      - run: node node_modules/electron/install.js
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run dist:win
+      - run: npm run verificar:pacote
+      # Rascunho: só chega aos usuários quando o humano clicar em publicar.
+      - name: Criar o rascunho da versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist/Cockpit-Windows
+          instalador="Cockpit-Setup-${GITHUB_REF_NAME#v}.exe"
+          sha256sum "$instalador" > "$instalador.sha256"
+          gh release create "$GITHUB_REF_NAME" "$instalador" "$instalador.sha256" latest.yml \
+            --draft --verify-tag --generate-notes --title "Cockpit ${GITHUB_REF_NAME#v} para Windows x64"

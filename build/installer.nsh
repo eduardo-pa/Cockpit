@@ -37,6 +37,19 @@
     !insertmacro recusarAllUsers
   !endif
   ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $0
+  ; Na atualização automática o Cockpit dispara o instalador pouco antes de sair: espera até 30 s.
+  ${if} ${isUpdated}
+    StrCpy $1 0
+    ${do}
+      ${if} $0 != 0
+      ${orIf} $1 >= 60
+        ${exitDo}
+      ${endIf}
+      Sleep 500
+      IntOp $1 $1 + 1
+      ${nsProcess::FindProcess} "${APP_EXECUTABLE_FILENAME}" $0
+    ${loop}
+  ${endIf}
   ${nsProcess::Unload}
   ${if} $0 != 603
     MessageBox MB_OK|MB_ICONEXCLAMATION "O ${PRODUCT_NAME} está aberto (ou não foi possível conferir).$\r$\nFeche-o manualmente e execute novamente. Nada foi encerrado." /SD IDOK

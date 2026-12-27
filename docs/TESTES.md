@@ -46,7 +46,7 @@ npm.cmd run dist:win
 npm.cmd run verificar:pacote
 ```
 
-O primeiro comando gera `dist\Cockpit-Windows\Cockpit-Setup-1.1.1.exe` e recria `win-unpacked` na mesma pasta. Feche o Cockpit aberto a partir dessa pasta antes de executar. A versão vem do `package.json`.
+O primeiro comando gera `dist\Cockpit-Windows\Cockpit-Setup-1.2.0.exe` e recria `win-unpacked` na mesma pasta. Feche o Cockpit aberto a partir dessa pasta antes de executar. A versão vem do `package.json`.
 
 O segundo confere o pacote descompactado, verifica a presença e o cabeçalho do instalador e calcula seu SHA256. Para outra pasta de saída, use `npm.cmd run verificar:pacote -- dist/Cockpit-Teste-Extra`. A instalação e o fluxo abaixo ainda precisam ser testados.
 
@@ -58,10 +58,11 @@ Confira:
 4. Repita a instalação em modo silencioso com o Cockpit aberto. Não há aviso nem pergunta, e o código de saída é 2.
 
    ```powershell
-   (Start-Process .\dist\Cockpit-Windows\Cockpit-Setup-1.1.1.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
+   (Start-Process .\dist\Cockpit-Windows\Cockpit-Setup-1.2.0.exe -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru).ExitCode
    ```
 
 5. Desinstale com o programa fechado. O histórico e os Papéis em `%APPDATA%` continuam lá.
+6. Com uma versão mais nova publicada, abra o Cockpit pelo menu Iniciar. Ele mostra o progresso, fecha e reabre atualizado. Repita sem internet e fechando a janela de progresso: nos dois casos ele abre na versão atual.
 
 Limitações:
 
