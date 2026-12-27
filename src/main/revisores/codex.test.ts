@@ -35,7 +35,7 @@ describe('criarRevisorCodex', () => {
 
     const revisor = criarRevisorCodex({
       modelo: 'gpt-teste',
-      validar: async () => {},
+      validar: async () => {}, copiar: async () => {},
       comandoResolvido: { arquivo: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\codex.js'] },
       executar
     })
@@ -94,7 +94,7 @@ describe('criarRevisorCodex', () => {
 
   it('falha quando código de saída não é zero ou resposta é inválida', async () => {
     const falhaExit = criarRevisorCodex({
-      validar: async () => {},
+      validar: async () => {}, copiar: async () => {},
       comandoResolvido: { arquivo: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\codex.js'] },
       executar: async () => ({ codigo: 1, stdout: '', stderr: 'sem login' })
     })
@@ -103,7 +103,7 @@ describe('criarRevisorCodex', () => {
     ).rejects.toThrow(/código 1/)
 
     const falhaJson = criarRevisorCodex({
-      validar: async () => {},
+      validar: async () => {}, copiar: async () => {},
       comandoResolvido: { arquivo: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\npm\\codex.js'] },
       executar: async () => ({
         codigo: 0,
@@ -120,7 +120,7 @@ describe('criarRevisorCodex', () => {
     const apiErro = JSON.stringify({ error: { code: 'invalid_json_schema', message: 'Invalid schema: linha' } })
     const revisar = (stdout: string, stderr: string): Promise<unknown> =>
       criarRevisorCodex({
-        validar: async () => {},
+        validar: async () => {}, copiar: async () => {},
         comandoResolvido: { arquivo: 'C:\\Tools\\codex.exe', args: [] },
         executar: async () => ({ codigo: 1, stdout, stderr })
       }).revisar({ tarefa: 'T', resumoMudanca: 'R', diff: '+a' }, { pastaProjeto: 'E:\\GQD' })

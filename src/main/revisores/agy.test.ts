@@ -30,7 +30,7 @@ describe('criarRevisorAgy', () => {
 
     const revisor = criarRevisorAgy({
       modelo: 'gemini-4-neon-high',
-      validar: async () => {},
+      validar: async () => {}, copiar: async () => {},
       comandoResolvido: { arquivo: 'C:\\Tools\\agy.exe', args: [] },
       executar
     })
@@ -74,7 +74,7 @@ describe('criarRevisorAgy', () => {
     })
 
     const revisor = criarRevisorAgy({
-      validar: async () => {},
+      validar: async () => {}, copiar: async () => {},
       comandoResolvido: { arquivo: 'C:\\Tools\\agy.exe', args: [] },
       executar
     })
